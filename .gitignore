@@ -1,0 +1,20 @@
+# LaTeX build files
+*.aux
+*.log
+*.out
+*.nav
+*.snm
+*.toc
+*.vrb
+*.synctex.gz
+# Python / OS
+__pycache__/
+*.pyc
+.DS_Store
+# never publish solutions, keys or exams
+*solution*
+*_key.*
+*_check.py
+!lectures/**/lec*_check.py
+instructor/
+exams/
