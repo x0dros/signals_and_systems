@@ -36,7 +36,7 @@ Each folder holds the slides (PDF) and, where present, a worked-examples handout
 | [16](lectures/lecture16) | Y = HX at work: Fourier pairs, a sinusoid through a system, RC low-pass and high-pass |
 | [17](lectures/lecture17) | decibels and Bode plots, filters in a row, impedance, RLC band-pass and notch, what phase does, moving average |
 | [18](lectures/lecture18) | sampling: aliasing, spectrum copies, the sampling theorem, anti-aliasing, the DFT revisited; AM radio and OFDM |
-| [Synthesis](lectures/final_review) | one number, three faces: the bridge to state space and control |
+| [Synthesis](lectures/final_review) | one number, three faces: the bridge to state space and control; Parseval (energy is the same in time and frequency) |
 
 ### Homework and project ([assignments/](assignments))
 
