@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Impulse-Response Builder</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 560px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 310px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 9px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:8px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.7}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+  .big{font-weight:700;font-size:14px}
+  label.chk{display:flex;gap:8px;align-items:center;font-size:13px;margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Impulse-Response Builder</h1>
+    <p>ECE 302 · kick a system once to see <b>h(t)</b>; then chop a signal into impulses and watch the output <b>stack up</b> from scaled, shifted copies of h.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="640" aria-label="Impulse response builder"></canvas>
+    <div class="hint" id="hint"></div>
+  </div>
+  <div class="controls">
+    <div class="card">
+      <h2>System</h2>
+      <div class="btns" id="sys"></div>
+      <div id="pRC" class="slider"><label>time constant RC <span id="tauV" class="k"></span></label><input id="tau" type="range" min="0.3" max="3" step="0.1" value="1"></div>
+      <div id="pEcho" style="display:none">
+        <div class="slider"><label>echo strength α <span id="alV" class="k"></span></label><input id="al" type="range" min="0" max="1" step="0.05" value="0.5"></div>
+        <div class="slider"><label>echo delay Δ <span id="deV" class="k"></span></label><input id="de" type="range" min="0.5" max="4" step="0.1" value="2"></div>
+      </div>
+      <div id="pAvg" class="slider" style="display:none"><label>window W <span id="WV" class="k"></span></label><input id="W" type="range" min="0.3" max="3" step="0.1" value="1.5"></div>
+      <div class="hint" id="hform"></div>
+    </div>
+    <div class="card">
+      <h2>Mode</h2>
+      <div class="btns">
+        <button id="mKick" class="sel">Kick it once</button>
+        <button id="mBuild" class="ghost">Build from a signal</button>
+      </div>
+    </div>
+    <div class="card" id="kickCard">
+      <h2>One impulse  a·δ(t − t₀)</h2>
+      <div class="slider"><label>time t₀ <span id="t0V" class="k"></span></label><input id="t0" type="range" min="0" max="5" step="0.05" value="0"></div>
+      <div class="slider"><label>weight a <span id="aV" class="k"></span></label><input id="a" type="range" min="-2" max="2" step="0.1" value="1"></div>
+      <div class="hint">Drag t₀: the reply <b>slides</b> (time-invariance). Drag a: the reply <b>scales</b> (linearity). The faint curve is h(t) itself.</div>
+    </div>
+    <div class="card" id="buildCard" style="display:none">
+      <h2>Input signal, chopped into N impulses</h2>
+      <div class="btns" id="inp"></div>
+      <div class="slider"><label>N impulses <span id="NV" class="k"></span></label><input id="N" type="range" min="2" max="64" step="1" value="4"></div>
+      <label class="chk"><input id="showCopies" type="checkbox" checked> show each copy of h</label>
+      <label class="chk"><input id="showExact" type="checkbox" checked> show exact output (the integral)</label>
+      <div class="readout" id="err"></div>
+      <div class="hint">Each impulse of weight x(tₖ)Δ fires <code>x(tₖ)Δ · h(t − tₖ)</code>. Their sum is the output. Turn N up and the sum becomes the integral ∫x(τ)h(t−τ)dτ.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  // ---------- grid ----------
+  const T0=-1, T1=8, DT=0.01;
+  const NT=Math.round((T1-T0)/DT)+1;
+  const t=new Float64Array(NT); for(let i=0;i<NT;i++) t[i]=T0+i*DT;
+  const idx=(tt)=>Math.round((tt-T0)/DT);
+  const u=(x)=>x>=0?1:0;
+
+  // ---------- systems: h = continuous part hc(t) + impulses [{t,w}] ----------
+  const P={tau:1, al:0.5, de:2, W:1.5};
+  const SYS={
+    rc:  {name:"RC low-pass", hc:(x)=>u(x)*(1/P.tau)*Math.exp(-x/P.tau), hi:()=>[],
+          form:()=>`h(t) = (1/RC)·e^(−t/RC)·u(t),  RC=${P.tau.toFixed(1)}`},
+    echo:{name:"Canyon echo", hc:()=>0, hi:()=>[{t:0,w:1},{t:P.de,w:P.al}],
+          form:()=>`h(t) = δ(t) + α·δ(t−Δ),  α=${P.al.toFixed(2)}, Δ=${P.de.toFixed(1)}`},
+    avg: {name:"Moving average", hc:(x)=>(x>=0&&x<P.W)?1/P.W:0, hi:()=>[],
+          form:()=>`h(t) = (1/W)·[u(t) − u(t−W)],  W=${P.W.toFixed(1)}`},
+  };
+  let sys="rc", mode="kick", inp="bump";
+
+  // ---------- inputs (continuous) with their support end ----------
+  const INP={
+    bump:{name:"smooth bump", f:(x)=>(x>=0&&x<=3)?Math.sin(Math.PI*x/3):0, end:3},
+    pulse:{name:"pulse", f:(x)=>(x>=0&&x<2)?1:0, end:2},
+    tri:{name:"triangle", f:(x)=>(x>=0&&x<=3)?(x<=1.5?x/1.5:(3-x)/1.5):0, end:3},
+    step:{name:"step", f:(x)=>u(x), end:6},
+  };
+
+  // ---------- numerics ----------
+  function sampleHc(){ const h=new Float64Array(NT); for(let i=0;i<NT;i++) h[i]=SYS[sys].hc(t[i]); return h; }
+  function shiftScale(arr,t0,a){ // a * arr(t - t0) on the grid
+    const out=new Float64Array(NT); const s=Math.round(t0/DT);
+    for(let i=0;i<NT;i++){ const j=i-s; out[i]=(j>=0&&j<NT)?a*arr[j]:0; } return out;
+  }
+  function convOnGrid(x,h){ // y(t)=∫x(τ)h(t−τ)dτ, both on grid; h assumed 0 for t<0 (causal, true for our systems)
+    const y=new Float64Array(NT); const i0=idx(0);
+    for(let i=0;i<NT;i++){ let s=0; for(let k=i0;k<=i;k++){ s+=h[k]*x[i-k+i0]; } y[i]=s*DT; }
+    return y;
+  }
+  function exactOutput(xArr,xFun){ // continuous conv + impulse-part shifts of the *continuous* input
+    const hc=sampleHc(); let y=convOnGrid(xArr,hc);
+    for(const im of SYS[sys].hi()){ for(let i=0;i<NT;i++) y[i]+=im.w*xFun(t[i]-im.t); }
+    return y;
+  }
+
+  // ---------- state computed per redraw ----------
+  function compute(){
+    const hc=sampleHc(), hi=SYS[sys].hi();
+    if(mode==="kick"){
+      const t0=+el.t0.value, a=+el.a.value;
+      return {t0,a, hc, hi, out:shiftScale(hc,t0,a), outImp:hi.map(im=>({t:im.t+t0,w:im.w*a}))};
+    }
+    const N=+el.N.value, X=INP[inp], D=X.end/N;
+    const xArr=new Float64Array(NT); for(let i=0;i<NT;i++) xArr[i]=X.f(t[i]);
+    const kicks=[]; for(let k=0;k<N;k++){ const tk=(k+0.5)*D; kicks.push({t:tk,w:X.f(tk)*D}); }
+    const copies=kicks.map(K=>({cont:shiftScale(hc,K.t,K.w), imp:hi.map(im=>({t:im.t+K.t,w:im.w*K.w}))}));
+    const sum=new Float64Array(NT); const sumImp=[];
+    for(const c of copies){ for(let i=0;i<NT;i++) sum[i]+=c.cont[i]; sumImp.push(...c.imp); }
+    // blocks for impulse parts: spike of weight w at time ts -> block of height w/D on [ts-D/2, ts+D/2]
+    const sumBlocks=new Float64Array(NT);
+    for(const s of sumImp){ const i1=idx(s.t-D/2), i2=idx(s.t+D/2); for(let i=Math.max(i1,0);i<Math.min(i2,NT);i++) sumBlocks[i]+=s.w/D; }
+    const total=new Float64Array(NT); for(let i=0;i<NT;i++) total[i]=sum[i]+sumBlocks[i];
+    const exact=exactOutput(xArr,X.f);
+    let err=0; for(let i=0;i<NT;i++) err=Math.max(err,Math.abs(total[i]-exact[i]));
+    return {N,D,xArr,kicks,copies,total,exact,err,hasImp:hi.length>0};
+  }
+
+  // ---------- drawing ----------
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const el={}; ["t0","a","N","tau","al","de","W","showCopies","showExact"].forEach(id=>el[id]=document.getElementById(id));
+  const css=(v)=>getComputedStyle(document.body).getPropertyValue(v).trim();
+  const PALETTE=["#1D3557","#0B6E4F","#C1121F","#E76F51","#5A189A","#2a9d8f","#e9c46a","#8d99ae"];
+
+  function panel(reg, ylim, title){
+    const {x,y,w,h}=reg;
+    ctx.strokeStyle=css("--border"); ctx.lineWidth=1; ctx.strokeRect(x,y,w,h);
+    ctx.fillStyle=css("--text"); ctx.font="bold 14px system-ui,sans-serif"; ctx.textAlign="left"; ctx.fillText(title,x+8,y+18);
+    const X=(tt)=>x+(tt-T0)/(T1-T0)*w, Y=(v)=>y+h-(v-ylim[0])/(ylim[1]-ylim[0])*h;
+    // zero line + ticks
+    ctx.strokeStyle=css("--muted"); ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x,Y(0)); ctx.lineTo(x+w,Y(0)); ctx.stroke();
+    ctx.fillStyle=css("--muted"); ctx.font="11px system-ui,sans-serif"; ctx.textAlign="center";
+    for(let tt=0;tt<=T1;tt+=1){ ctx.beginPath(); ctx.moveTo(X(tt),Y(0)-3); ctx.lineTo(X(tt),Y(0)+3); ctx.stroke(); ctx.fillText(tt,X(tt),y+h-4); }
+    return {X,Y};
+  }
+  function curve(m, arr, color, lw, dash){
+    ctx.strokeStyle=color; ctx.lineWidth=lw; ctx.setLineDash(dash||[]); ctx.beginPath();
+    let started=false;
+    for(let i=0;i<NT;i++){ const px=m.X(t[i]), py=m.Y(arr[i]); if(!started){ctx.moveTo(px,py);started=true;} else ctx.lineTo(px,py); }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  function arrow(m, tt, w, color, lw){
+    const x=m.X(tt), y0=m.Y(0), y1=m.Y(w);
+    ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=lw; ctx.beginPath(); ctx.moveTo(x,y0); ctx.lineTo(x,y1); ctx.stroke();
+    const s=Math.sign(w)||1, hs=Math.min(7,Math.abs(y1-y0)*0.6);
+    ctx.beginPath(); ctx.moveTo(x,y1); ctx.lineTo(x-4,y1+s*hs); ctx.lineTo(x+4,y1+s*hs); ctx.closePath(); ctx.fill();
+  }
+  function legend(m, items, x, y){
+    ctx.font="12px system-ui,sans-serif"; ctx.textAlign="left";
+    items.forEach((it,i)=>{ ctx.strokeStyle=it.c; ctx.lineWidth=it.lw||2; ctx.setLineDash(it.d||[]); ctx.beginPath(); ctx.moveTo(x,y+i*16); ctx.lineTo(x+26,y+i*16); ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle=css("--text"); ctx.fillText(it.l,x+32,y+i*16+4); });
+  }
+  const maxAbs=(arr)=>{let m=0; for(const v of arr) m=Math.max(m,Math.abs(v)); return m;};
+
+  function draw(){
+    ctx.fillStyle=css("--bg"); ctx.fillRect(0,0,cv.width,cv.height);
+    const S=compute(); const pad=14;
+    if(mode==="kick"){
+      const H=(cv.height-3*pad)/2;
+      const rA={x:pad,y:pad,w:cv.width-2*pad,h:H}, rB={x:pad,y:2*pad+H,w:cv.width-2*pad,h:H};
+      const mA=panel(rA,[-2.2,2.2],`input:  a·δ(t − t₀)   with a=${S.a.toFixed(1)}, t₀=${S.t0.toFixed(2)}`);
+      arrow(mA,S.t0,S.a,css("--signal"),3);
+      const yl=Math.max(1.2, maxAbs(S.out)*1.15, ...S.outImp.map(i=>Math.abs(i.w)*1.15), ...S.hi.map(i=>Math.abs(i.w)*1.15));
+      const mB=panel(rB,[-yl,yl],`output:  a·h(t − t₀)   — the reply slides with t₀ and scales with a`);
+      // faint reference h(t)
+      curve(mB,S.hc,css("--muted"),1.5,[5,4]); S.hi.forEach(im=>arrow(mB,im.t,im.w,css("--muted"),1.5));
+      curve(mB,S.out,css("--accent"),2.8); S.outImp.forEach(im=>arrow(mB,im.t,im.w,css("--accent"),3));
+      legend(mB,[{l:"h(t)  (reference: the reply to δ(t))",c:css("--muted"),d:[5,4]},{l:"a·h(t − t₀)",c:css("--accent"),lw:3}],rB.x+rB.w-300,rB.y+30);
+      document.getElementById("hint").textContent="Time-invariance: moving the kick moves the reply, unchanged. Linearity: doubling the kick doubles the reply. Both together are what make h(t) enough.";
+    } else {
+      const H=(cv.height-4*pad)/3;
+      const rA={x:pad,y:pad,w:cv.width-2*pad,h:H}, rB={x:pad,y:2*pad+H,w:cv.width-2*pad,h:H}, rC={x:pad,y:3*pad+2*H,w:cv.width-2*pad,h:H};
+      const showC=el.showCopies.checked, showE=el.showExact.checked;
+      // (a) input
+      const xa=Math.max(1.15,maxAbs(S.xArr)*1.15);
+      const mA=panel(rA,[-0.15*xa,xa],`(a) input x(t), chopped into N=${S.N} impulses of weight x(tₖ)·Δ   (Δ=${S.D.toFixed(3)})`);
+      curve(mA,S.xArr,css("--muted"),1.6,[5,4]);
+      S.kicks.forEach((K,k)=>arrow(mA,K.t,K.w,PALETTE[k%PALETTE.length],S.N<=12?2.4:1.2));
+      // (b) copies
+      let yb=0.1; S.copies.forEach(c=>{ yb=Math.max(yb,maxAbs(c.cont)); c.imp.forEach(i=>yb=Math.max(yb,Math.abs(i.w))); }); yb*=1.2;
+      const mB=panel(rB,[-0.15*yb,yb],`(b) each impulse fires its own copy:  x(tₖ)Δ · h(t − tₖ)   (TI gives the shift, linearity the scale)`);
+      if(showC){ S.copies.forEach((c,k)=>{ const col=PALETTE[k%PALETTE.length]; curve(mB,c.cont,col,S.N<=12?2:1); c.imp.forEach(i=>arrow(mB,i.t,i.w,col,S.N<=12?2:1)); }); }
+      else { ctx.fillStyle=css("--muted"); ctx.font="12px system-ui,sans-serif"; ctx.textAlign="center"; ctx.fillText("(copies hidden)",rB.x+rB.w/2,rB.y+rB.h/2); }
+      // (c) sum vs exact
+      const yc=Math.max(0.2, maxAbs(S.total), maxAbs(S.exact))*1.2;
+      const mC=panel(rC,[-0.15*yc,yc],`(c) add them up: sum of the ${S.N} copies  vs  the exact output ∫x(τ)h(t−τ)dτ`+(S.hasImp?"   (impulses drawn as equal-area blocks of width Δ)":""));
+      curve(mC,S.total,css("--accent"),2.8);
+      if(showE) curve(mC,S.exact,css("--text"),1.6,[6,4]);
+      legend(mC,[{l:"sum of copies",c:css("--accent"),lw:3},{l:"exact output (the integral)",c:css("--text"),d:[6,4]}],rC.x+rC.w-250,rC.y+30);
+      document.getElementById("err").innerHTML=`max |sum − exact| = <span class="big">${S.err.toFixed(3)}</span> <span class="k">(turn N up: it shrinks toward 0)</span>`;
+      document.getElementById("hint").textContent="Steps 1–4 of the lecture, live: chop (a) → shift & scale (b) → add (c). As N grows the pile of copies becomes the convolution integral.";
+    }
+  }
+
+  // ---------- UI ----------
+  const sysBox=document.getElementById("sys");
+  for(const k of Object.keys(SYS)){ const b=document.createElement("button"); b.textContent=SYS[k].name; b.className=k===sys?"":"ghost"; b.dataset.k=k;
+    b.onclick=()=>{ sys=k; [...sysBox.children].forEach(c=>c.className=c.dataset.k===sys?"":"ghost"); syncParams(); draw(); }; sysBox.appendChild(b); }
+  const inpBox=document.getElementById("inp");
+  for(const k of Object.keys(INP)){ const b=document.createElement("button"); b.textContent=INP[k].name; b.className=k===inp?"":"ghost"; b.dataset.k=k;
+    b.onclick=()=>{ inp=k; [...inpBox.children].forEach(c=>c.className=c.dataset.k===inp?"":"ghost"); draw(); }; inpBox.appendChild(b); }
+  function setMode(m){ mode=m; document.getElementById("mKick").className=m==="kick"?"sel":"ghost"; document.getElementById("mBuild").className=m==="build"?"sel":"ghost";
+    document.getElementById("kickCard").style.display=m==="kick"?"":"none"; document.getElementById("buildCard").style.display=m==="build"?"":"none"; draw(); }
+  document.getElementById("mKick").onclick=()=>setMode("kick");
+  document.getElementById("mBuild").onclick=()=>setMode("build");
+  function syncParams(){
+    document.getElementById("pRC").style.display=sys==="rc"?"":"none";
+    document.getElementById("pEcho").style.display=sys==="echo"?"":"none";
+    document.getElementById("pAvg").style.display=sys==="avg"?"":"none";
+    document.getElementById("hform").textContent=SYS[sys].form();
+  }
+  function readParams(){ P.tau=+el.tau.value; P.al=+el.al.value; P.de=+el.de.value; P.W=+el.W.value;
+    document.getElementById("tauV").textContent=P.tau.toFixed(1); document.getElementById("alV").textContent=P.al.toFixed(2);
+    document.getElementById("deV").textContent=P.de.toFixed(1); document.getElementById("WV").textContent=P.W.toFixed(1);
+    document.getElementById("t0V").textContent=(+el.t0.value).toFixed(2); document.getElementById("aV").textContent=(+el.a.value).toFixed(1);
+    document.getElementById("NV").textContent=el.N.value; document.getElementById("hform").textContent=SYS[sys].form(); }
+  ["tau","al","de","W","t0","a","N"].forEach(id=>el[id].addEventListener("input",()=>{readParams();draw();}));
+  ["showCopies","showExact"].forEach(id=>el[id].addEventListener("change",draw));
+  document.getElementById("theme").onclick=()=>{ document.body.classList.toggle("dark"); document.getElementById("theme").textContent=document.body.classList.contains("dark")?"☀️ Light":"🌙 Dark"; draw(); };
+
+  syncParams(); readParams(); draw();
+})();
+</script>
+</body>
+</html>

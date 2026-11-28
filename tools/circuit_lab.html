@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Circuit Lab</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51; --grid:#e9ebf2;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f; --grid:#22262f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 600px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 320px;display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+  .card h2{margin:0 0 8px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:6px;font-size:12px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.65}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  .rule{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:var(--code-bg);padding:6px 8px;border-radius:6px;margin-top:4px}
+  .v{font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Circuit Lab</h1>
+    <p>ECE 302 · pick a circuit, slide the real component values. The rule is rewritten with your numbers, the roots move on the s-plane, and the step and impulse responses redraw on a time axis that rescales itself. Every number on the screen comes from a root.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="720" aria-label="Circuit lab"></canvas>
+    <div class="hint" id="hint"></div>
+  </div>
+  <div class="controls">
+    <div class="card">
+      <h2>Circuit</h2>
+      <div class="btns" id="topb">
+        <button data-t="lp" class="sel">RC low-pass (out: v_C)</button>
+        <button data-t="hp" class="ghost">RC high-pass (out: v_R)</button>
+        <button data-t="rlc" class="ghost">series RLC (out: v_C)</button>
+      </div>
+      <div class="rule" id="rule"></div>
+    </div>
+    <div class="card">
+      <h2>Component values (log sliders)</h2>
+      <div class="slider"><label>R = <span id="Rv" class="v"></span></label><input id="R" type="range" min="0" max="1000" step="1" value="500"></div>
+      <div class="slider" id="LS" style="display:none"><label>L = <span id="Lv" class="v"></span></label><input id="L" type="range" min="0" max="1000" step="1" value="500"></div>
+      <div class="slider"><label>C = <span id="Cv" class="v"></span></label><input id="C" type="range" min="0" max="1000" step="1" value="500"></div>
+      <div class="hint">R: 1 Ω … 1 MΩ · L: 10 µH … 1 H · C: 100 pF … 1 mF</div>
+    </div>
+    <div class="card"><h2>Readout</h2><div class="readout" id="ro"></div></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const S={top:"lp", R:1000, L:1e-3, C:1e-6};
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const $=id=>document.getElementById(id);
+  const css=v=>getComputedStyle(document.body).getPropertyValue(v).trim();
+  // log slider maps 0..1000 -> [lo, hi]
+  const RNG={R:[1,1e6], L:[1e-5,1], C:[1e-10,1e-3]};
+  const toVal=(k,p)=>RNG[k][0]*Math.pow(RNG[k][1]/RNG[k][0], p/1000);
+  const toPos=(k,v)=>1000*Math.log(v/RNG[k][0])/Math.log(RNG[k][1]/RNG[k][0]);
+  function eng(v,unit){ // engineering notation
+    const p=[[1e-12,"p"],[1e-9,"n"],[1e-6,"µ"],[1e-3,"m"],[1,""],[1e3,"k"],[1e6,"M"],[1e9,"G"]];
+    let best=p[0]; for(const q of p) if(v>=q[0]*0.999) best=q;
+    const m=v/best[0]; return (m>=100?m.toFixed(0):m>=10?m.toFixed(1):m.toFixed(2))+" "+best[1]+unit;
+  }
+  function tfmt(v){ return eng(v,"s"); }
+
+  // ---------- analysis ----------
+  function analyze(){
+    const {R,L,C}=S;
+    if(S.top!=="rlc"){
+      const RC=R*C; return {kind:"first", RC, roots:[{re:-1/RC,im:0}], T:6*RC};
+    }
+    const wn=1/Math.sqrt(L*C), z=R/2*Math.sqrt(C/L), a=z*wn;
+    let roots, kind;
+    if(z>1+5e-3){const r=wn*Math.sqrt(z*z-1); roots=[{re:-a+r,im:0},{re:-a-r,im:0}]; kind="over";}
+    else if(Math.abs(z-1)<=5e-3){roots=[{re:-a,im:0},{re:-a,im:0}]; kind="critical";}
+    else {const wd=wn*Math.sqrt(1-z*z); roots=[{re:-a,im:wd},{re:-a,im:-wd}]; kind="under";}
+    // time window: ~6 slowest time constants, at least a few ringing periods
+    const slow = Math.max(...roots.map(r=>1/Math.max(1e-12,-r.re)));
+    const T = kind==="under" ? Math.max(6*slow, 4*2*Math.PI/roots[0].im) : 6*slow;
+    return {kind, wn, z, a, wd: kind==="under"?roots[0].im:0, roots, T, Rcrit:2*Math.sqrt(L/C)};
+  }
+  // closed-form step and impulse responses
+  function stepFun(A){
+    if(S.top==="lp") return t=>t<0?0:1-Math.exp(-t/A.RC);
+    if(S.top==="hp") return t=>t<0?0:Math.exp(-t/A.RC);
+    const {wn,z,a,kind}=A;
+    if(kind==="over"){const l1=A.roots[0].re,l2=A.roots[1].re; return t=>t<0?0:1-(l2*Math.exp(l1*t)-l1*Math.exp(l2*t))/(l2-l1);}
+    if(kind==="critical") return t=>t<0?0:1-(1+wn*t)*Math.exp(-wn*t);
+    const wd=A.wd; return t=>t<0?0:1-Math.exp(-a*t)*(Math.cos(wd*t)+a/wd*Math.sin(wd*t));
+  }
+  function impFun(A){ // continuous part only; the HP delta is drawn separately
+    if(S.top==="lp") return t=>t<0?0:Math.exp(-t/A.RC)/A.RC;
+    if(S.top==="hp") return t=>t<0?0:-Math.exp(-t/A.RC)/A.RC;
+    const {wn,a,kind}=A;
+    if(kind==="over"){const l1=A.roots[0].re,l2=A.roots[1].re; return t=>t<0?0:wn*wn*(Math.exp(l1*t)-Math.exp(l2*t))/(l1-l2);}
+    if(kind==="critical") return t=>t<0?0:wn*wn*t*Math.exp(-wn*t);
+    const wd=A.wd; return t=>t<0?0:wn*wn/wd*Math.exp(-a*t)*Math.sin(wd*t);
+  }
+  let A, R={};
+  function compute(){
+    A=analyze(); const N=800; const tt=Array.from({length:N+1},(_,i)=>-0.08*A.T+i*(1.08*A.T)/N);
+    const sf=stepFun(A), hf=impFun(A); const s=tt.map(sf), h=tt.map(hf);
+    // derived numbers
+    let t63=null, peak=null, tpeak=null, settle=null;
+    if(S.top==="lp") t63=A.RC;
+    if(S.top==="rlc"){ let m=-1; for(let i=0;i<tt.length;i++){ if(tt[i]>=0 && s[i]>m){m=s[i];tpeak=tt[i];} } peak=m;
+      // settling to within 1%: last time |s-1|>0.01
+      for(let i=tt.length-1;i>=0;i--){ if(tt[i]>=0 && Math.abs(s[i]-1)>0.01){settle=tt[i];break;} } }
+    if(S.top==="lp"||S.top==="hp"){ settle=-Math.log(0.01)*A.RC; }
+    R={tt,s,h,t63,peak,tpeak,settle};
+  }
+
+  // ---------- drawing ----------
+  const W=cv.width,H=cv.height;
+  const SP={cx:170,cy:190,sz:130};
+  const PX=360, PR=985, PAN=[{top:40,h:290},{top:390,h:290}];
+  function plane(){
+    const {cx,cy,sz}=SP; const roots=A.roots;
+    const span=Math.max(...roots.map(r=>Math.max(Math.abs(r.re),Math.abs(r.im))))*1.25 || 1;
+    const X=re=>cx+sz*re/span, Y=im=>cy-sz*im/span;
+    ctx.fillStyle=css("--real");ctx.globalAlpha=.07;ctx.fillRect(cx-sz,cy-sz,sz,2*sz);ctx.globalAlpha=1;
+    ctx.strokeStyle=css("--muted");ctx.lineWidth=1;ctx.strokeRect(cx-sz,cy-sz,2*sz,2*sz);
+    ctx.beginPath();ctx.moveTo(cx-sz,cy);ctx.lineTo(cx+sz,cy);ctx.moveTo(cx,cy-sz);ctx.lineTo(cx,cy+sz);ctx.stroke();
+    ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="center";
+    ctx.fillText("Re λ",cx+sz-14,cy+13);ctx.fillText("Im λ",cx+16,cy-sz+12);
+    ctx.fillText("−"+eng(span,"/s"),cx-sz,cy+sz+13);ctx.fillText("0",cx,cy+sz+13);
+    ctx.fillStyle=css("--text");ctx.font="bold 13px sans-serif";ctx.fillText("the roots",cx,cy-sz-10);
+    ctx.strokeStyle=css("--accent");ctx.lineWidth=3;
+    roots.forEach(r=>{const x=X(r.re),y=Y(r.im);ctx.beginPath();ctx.moveTo(x-7,y-7);ctx.lineTo(x+7,y+7);ctx.moveTo(x+7,y-7);ctx.lineTo(x-7,y+7);ctx.stroke();});
+    ctx.textAlign="left";ctx.fillStyle=css("--text");ctx.font="12px sans-serif";
+    const lines=[];
+    if(A.kind==="first"){lines.push("λ = −1/RC = −"+eng(1/A.RC,"/s"),"time constant RC = "+tfmt(A.RC),"mode e^{λt}");}
+    else{lines.push("ωₙ = 1/√(LC) = "+eng(A.wn,"rad/s")+" ("+eng(A.wn/2/Math.PI,"Hz")+")","ζ = (R/2)√(C/L) = "+A.z.toFixed(3)+"  ["+A.kind+"]");
+      if(A.kind==="under") lines.push("λ = −"+eng(A.a,"/s")+" ± j"+eng(A.wd,"/s"),"envelope 2L/R = "+tfmt(1/A.a)+", period 2π/ω_d = "+tfmt(2*Math.PI/A.wd));
+      else if(A.kind==="critical") lines.push("λ = −"+eng(A.wn,"/s")+" (repeated)","time constant 1/ωₙ = "+tfmt(1/A.wn));
+      else lines.push("λ = −"+eng(-A.roots[1].re,"/s")+", −"+eng(-A.roots[0].re,"/s"),"slow time constant "+tfmt(1/(-A.roots[0].re))+" sets the pace");
+      lines.push("critical R = 2√(L/C) = "+eng(A.Rcrit,"Ω"));}
+    lines.forEach((s,i)=>ctx.fillText(s,cx-sz,cy+sz+36+i*17));
+  }
+  function panel(p,title,color,arr,opts){
+    const T=A.T, t0=-0.08*T; const {ymin,ymax}=opts;
+    const X=t=>PX+(PR-PX)*(t-t0)/(1.08*T), Y=v=>p.top+p.h-(v-ymin)/(ymax-ymin)*p.h;
+    // time grid in nice units
+    const unit = T>=1?1:T>=1e-3?1e-3:T>=1e-6?1e-6:1e-9; const lab={1:"s",1e-3:"ms",1e-6:"µs",1e-9:"ns"}[unit];
+    const step=nice(T/6/unit)*unit;
+    ctx.strokeStyle=css("--grid");ctx.lineWidth=1;ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="center";
+    for(let g=0;g<=T;g+=step){ctx.beginPath();ctx.moveTo(X(g),p.top);ctx.lineTo(X(g),p.top+p.h);ctx.stroke();ctx.fillText((g/unit).toFixed(step/unit<1?1:0),X(g),p.top+p.h+13);}
+    ctx.fillText("t ("+lab+")",PR-20,p.top+p.h+13);
+    ctx.strokeStyle=css("--muted");ctx.beginPath();ctx.moveTo(PX,Y(0));ctx.lineTo(PR,Y(0));ctx.stroke();ctx.beginPath();ctx.moveTo(X(0),p.top);ctx.lineTo(X(0),p.top+p.h);ctx.stroke();
+    ctx.textAlign="right";ctx.fillText(fmt(ymax),PX-4,p.top+10);ctx.fillText("0",PX-4,Y(0)+4);if(ymin<0)ctx.fillText(fmt(ymin),PX-4,p.top+p.h);
+    ctx.textAlign="left";ctx.fillStyle=css("--text");ctx.font="bold 13px sans-serif";ctx.fillText(title,PX+6,p.top+14);
+    if(opts.before) opts.before(X,Y);
+    ctx.strokeStyle=color;ctx.lineWidth=2.4;ctx.beginPath();let st=false;
+    for(let i=0;i<R.tt.length;i++){const v=arr[i]; if(!isFinite(v))continue; const px=X(R.tt[i]),py=Math.max(p.top,Math.min(p.top+p.h,Y(v))); st?ctx.lineTo(px,py):ctx.moveTo(px,py); st=true;} ctx.stroke();
+    if(opts.after) opts.after(X,Y);
+  }
+  const nice=m=>{const p=Math.pow(10,Math.floor(Math.log10(m)));const r=m/p;return (r<=1?1:r<=2?2:r<=5?5:10)*p;};
+  const fmt=v=>Math.abs(v)>=1e4||Math.abs(v)<1e-2&&v!==0?v.toExponential(1):(+v.toPrecision(3)).toString();
+  function draw(){
+    ctx.fillStyle=css("--bg");ctx.fillRect(0,0,W,H);
+    plane();
+    const C_s=css("--real"), C_h=css("--system"), C_x=css("--signal"), C_r=css("--imag");
+    const smax=Math.max(1.05,...R.s)*1.08;
+    panel(PAN[0],"step response: 1 V switched on at t = 0",C_s,R.s,{ymin:-0.1,ymax:smax,before:(X,Y)=>{
+      ctx.save();ctx.setLineDash([5,4]);ctx.strokeStyle=C_x;ctx.lineWidth=1.2;ctx.beginPath();ctx.moveTo(X(-0.08*A.T),Y(0));ctx.lineTo(X(0),Y(0));ctx.lineTo(X(0),Y(1));ctx.lineTo(X(A.T),Y(1));ctx.stroke();ctx.restore();
+    },after:(X,Y)=>{
+      ctx.font="11px sans-serif";
+      if(S.top==="lp"){ctx.fillStyle=C_r;ctx.beginPath();ctx.arc(X(A.RC),Y(1-Math.exp(-1)),4,0,7);ctx.fill();ctx.fillText("63% at t = RC = "+tfmt(A.RC),X(A.RC)+8,Y(1-Math.exp(-1))+4);
+        ctx.save();ctx.setLineDash([3,3]);ctx.strokeStyle=C_r;ctx.beginPath();ctx.moveTo(X(0),Y(0));ctx.lineTo(X(A.RC),Y(1));ctx.stroke();ctx.restore();}
+      if(S.top==="hp"){ctx.fillStyle=C_s;ctx.fillText("jumps to 1 V (C cannot change instantly), decays with RC = "+tfmt(A.RC),X(0.1*A.T),Y(0.75));}
+      if(S.top==="rlc"&&A.kind==="under"){ctx.fillStyle=C_r;ctx.beginPath();ctx.arc(X(R.tpeak),Y(R.peak),4,0,7);ctx.fill();ctx.fillText("peak "+R.peak.toFixed(2)+" V at "+tfmt(R.tpeak)+" ("+((R.peak-1)*100).toFixed(0)+"% overshoot)",X(R.tpeak)+8,Y(R.peak)-6);}
+      if(S.top==="rlc"&&A.kind!=="under"){ctx.fillStyle=css("--muted");ctx.fillText(A.kind==="critical"?"fastest rise with no overshoot":"no overshoot; the slow root sets the pace",X(0.3*A.T),Y(0.5));}
+      ctx.fillStyle=css("--muted");ctx.textAlign="right";ctx.fillText("within 1% after "+tfmt(R.settle),PR-6,PAN[0].top+14);ctx.textAlign="left";
+    }});
+    const hm=Math.max(...R.h.map(Math.abs))*1.1||1;
+    panel(PAN[1],"impulse response h = s′   (units: 1/s)",C_h,R.h,{ymin:S.top==="hp"?-hm:-0.08*hm,ymax:hm,after:(X,Y)=>{
+      ctx.font="11px sans-serif";ctx.fillStyle=C_h;
+      if(S.top==="hp"){ctx.lineWidth=3;ctx.strokeStyle=C_h;ctx.beginPath();ctx.moveTo(X(0),Y(0));ctx.lineTo(X(0),Y(0.95*hm));ctx.stroke();ctx.beginPath();ctx.moveTo(X(0)-5,Y(0.95*hm)+8);ctx.lineTo(X(0),Y(0.95*hm));ctx.lineTo(X(0)+5,Y(0.95*hm)+8);ctx.stroke();ctx.fillText("+δ(t), weight 1 — then −(1/RC)e^{−t/RC}: total area 0",X(0)+10,Y(0.9*hm));}
+      if(S.top==="lp") ctx.fillText("h(0⁺) = 1/RC = "+eng(1/A.RC,"/s")+";  area = 1",X(0.3*A.T),Y(0.6*hm));
+      if(S.top==="rlc") ctx.fillText("starts at 0 (the kick sets v_C′, not v_C);  area = 1",X(0.3*A.T),Y(0.75*hm));
+      ctx.fillStyle=css("--muted");ctx.textAlign="right";ctx.fillText("DC gain = ∫h = "+(S.top==="hp"?"0":"1"),PR-6,PAN[1].top+14);ctx.textAlign="left";
+    }});
+  }
+  function readout(){
+    const {R:Rv,L,C}=S;
+    let rule, lines=[];
+    if(S.top==="lp"){rule=`${eng(A.RC,"s")} · v_C′ + v_C = v_in`; lines.push(`RC = ${eng(Rv,"Ω")} × ${eng(C,"F")} = <span class="v">${tfmt(A.RC)}</span>`,`root λ = −1/RC = <span class="v">−${eng(1/A.RC,"/s")}</span>`,`63% at RC; 99% at 4.6 RC = ${tfmt(4.6*A.RC)}`,`h(0⁺) = 1/RC; DC gain 1`);}
+    else if(S.top==="hp"){rule=`${eng(A.RC,"s")} · v_R′ + v_R = ${eng(A.RC,"s")} · v_in′`; lines.push(`same RC = <span class="v">${tfmt(A.RC)}</span>, same root <span class="v">−${eng(1/A.RC,"/s")}</span>`,`step: jumps to 1 V, decays to 0`,`h = δ(t) − (1/RC)e^{−t/RC}u(t); DC gain 0`);}
+    else {rule=`v_C″ + ${eng(Rv/L,"/s")} · v_C′ + ${eng(A.wn*A.wn,"/s²")} · v_C = ${eng(A.wn*A.wn,"/s²")} · v_in`;
+      lines.push(`ωₙ = 1/√(LC) = <span class="v">${eng(A.wn,"rad/s")}</span> (${eng(A.wn/2/Math.PI,"Hz")})`,`ζ = (R/2)√(C/L) = <span class="v">${A.z.toFixed(3)}</span> — ${A.kind}; critical at R = ${eng(A.Rcrit,"Ω")}`);
+      if(A.kind==="under") lines.push(`ω_d = ωₙ√(1−ζ²) = ${eng(A.wd,"rad/s")}; envelope 2L/R = ${tfmt(1/A.a)}`,`overshoot = e^{−πζ/√(1−ζ²)} = ${(100*Math.exp(-Math.PI*A.z/Math.sqrt(1-A.z*A.z))).toFixed(1)}%`);
+      else if(A.kind==="critical") lines.push(`repeated root −ωₙ; step = 1 − (1+ωₙt)e^{−ωₙt}`);
+      else lines.push(`two real roots; slow time constant ${tfmt(1/(-A.roots[0].re))}`);}
+    $("rule").textContent="rule:  "+rule; $("ro").innerHTML=lines.join("<br>");
+    $("hint").textContent = S.top==="rlc"
+      ? "Try: L = 1 mH, C = 1 µF, then slide R from 200 Ω down to 5 Ω. The two crosses walk toward each other on the real axis, meet at −31.6 k/s when R = 63.2 Ω, then split into a pair that climbs the imaginary axis as the ringing appears."
+      : S.top==="lp" ? "Try: R = 1 kΩ, C = 1 µF (RC = 1 ms): the 63% dot sits at 1 ms. Multiply R by 10 — the whole picture stretches by 10, nothing else changes. Then switch to the high-pass: same root, different h."
+      : "Same R and C as the low-pass, same root, but the step response jumps and h carries an impulse. A constant input eventually gives zero: DC gain 0. Try a tiny C: the decay becomes instant and the circuit passes only edges.";
+  }
+  function refresh(){compute();draw();readout();}
+
+  // ---------- controls ----------
+  function syncLabels(){ $("Rv").textContent=eng(S.R,"Ω"); $("Lv").textContent=eng(S.L,"H"); $("Cv").textContent=eng(S.C,"F"); $("R").value=toPos("R",S.R); $("L").value=toPos("L",S.L); $("C").value=toPos("C",S.C); }
+  $("topb").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;S.top=b.dataset.t;[...$("topb").children].forEach(c=>{c.className=c===b?"sel":"ghost";});$("LS").style.display=S.top==="rlc"?"":"none";
+    if(S.top==="rlc"&&S.R>1000){S.R=100;} syncLabels(); refresh();});
+  [["R","R"],["L","L"],["C","C"]].forEach(([id,k])=>$(id).addEventListener("input",e=>{S[k]=toVal(k,+e.target.value);syncLabels();refresh();}));
+  $("theme").addEventListener("click",()=>{document.body.classList.toggle("dark");$("theme").textContent=document.body.classList.contains("dark")?"☀️ Light":"🌙 Dark";draw();});
+  if(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches){document.body.classList.add("dark");$("theme").textContent="☀️ Light";}
+
+  syncLabels();refresh();
+  window.__circ={S,A:()=>A,R:()=>R,refresh,analyze,stepFun,impFun};
+})();
+</script>
+</body>
+</html>

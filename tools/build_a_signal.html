@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Build a Signal from Steps &amp; Ramps</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 560px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 300px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 9px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:7px 10px;font-size:12.5px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .term{display:flex;align-items:center;gap:6px;margin:7px 0;font-size:12.5px}
+  .term select,.term input{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);border-radius:6px;padding:3px 5px;font-size:12.5px}
+  .term input[type=number]{width:56px}
+  .term .rm{background:var(--imag);color:#fff;border:none;border-radius:6px;padding:2px 8px;cursor:pointer;font-weight:700}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+  .eq{font-size:13px;line-height:1.6;margin-top:8px;word-break:break-word}
+  label.chk{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Build a Signal from Steps &amp; Ramps</h1>
+    <p>ECE 302 · every jump is a step, every slope-change is a ramp · toggle the derivative to watch impulses appear at the jumps.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="720" aria-label="Signal and its derivative"></canvas>
+    <div class="eq" id="eq"></div>
+  </div>
+
+  <div class="controls">
+    <div class="card">
+      <h2>Terms  (weight · piece · shift)</h2>
+      <div id="terms"></div>
+      <div class="btns" style="margin-top:8px">
+        <button id="addStep">+ step u(t−k)</button>
+        <button id="addRamp">+ ramp r(t−k)</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Presets</h2>
+      <div class="btns">
+        <button class="ghost" data-p="pulse">Pulse</button>
+        <button class="ghost" data-p="stair">Staircase</button>
+        <button class="ghost" data-p="tri">Triangle</button>
+        <button class="ghost" data-p="trap">Trapezoid</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Derivative</h2>
+      <label class="chk"><input type="checkbox" id="showD"> show <code>dx/dt</code> (impulses at jumps)</label>
+      <div class="hint">A step differentiates to an <b>impulse</b> (arrow, area = jump); a ramp differentiates to a <b>step</b>.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  const TMIN = -1, TMAX = 6;
+  let terms = [];
+  let showD = false;
+
+  const css = (n)=>getComputedStyle(document.body).getPropertyValue(n).trim();
+
+  function U(t,k){ return t>=k ? 1 : 0; }
+  function R(t,k){ return t>=k ? (t-k) : 0; }
+  function x(t){ let s=0; for(const tm of terms){ s += tm.w*(tm.type==="step"?U(t,tm.k):R(t,tm.k)); } return s; }
+  // continuous part of derivative (ramps -> steps); impulses handled separately
+  function dcont(t){ let s=0; for(const tm of terms){ if(tm.type==="ramp") s += tm.w*U(t,tm.k); } return s; }
+  function impulses(){ return terms.filter(tm=>tm.type==="step").map(tm=>({k:tm.k,a:tm.w})); }
+
+  // ---- presets ----
+  const PRESETS = {
+    pulse: [{type:"step",w:2,k:1},{type:"step",w:-2,k:3}],
+    stair: [{type:"step",w:1,k:0},{type:"step",w:1,k:1},{type:"step",w:1,k:2},{type:"step",w:1,k:3}],
+    tri:   [{type:"ramp",w:1,k:0},{type:"ramp",w:-2,k:2},{type:"ramp",w:1,k:4}],
+    trap:  [{type:"ramp",w:1,k:0},{type:"ramp",w:-1,k:1},{type:"step",w:-2,k:4},{type:"ramp",w:-1,k:4},{type:"ramp",w:1,k:5}]
+  };
+
+  // ---- term editor ----
+  const termsDiv = document.getElementById("terms");
+  function renderTerms(){
+    termsDiv.innerHTML = "";
+    terms.forEach((tm,i)=>{
+      const row = document.createElement("div"); row.className="term";
+      row.innerHTML =
+        `<input type="number" step="0.5" value="${tm.w}" data-i="${i}" data-f="w">`+
+        `<select data-i="${i}" data-f="type"><option value="step"${tm.type==="step"?" selected":""}>u(t−k)</option>`+
+        `<option value="ramp"${tm.type==="ramp"?" selected":""}>r(t−k)</option></select>`+
+        `<span class="hint" style="margin:0">k=</span>`+
+        `<input type="number" step="0.5" value="${tm.k}" data-i="${i}" data-f="k">`+
+        `<button class="rm" data-i="${i}">×</button>`;
+      termsDiv.appendChild(row);
+    });
+    termsDiv.querySelectorAll("input,select").forEach(el=>{
+      el.addEventListener("input",e=>{
+        const i=+e.target.dataset.i, f=e.target.dataset.f;
+        terms[i][f] = (f==="type") ? e.target.value : parseFloat(e.target.value||0);
+        draw();
+      });
+    });
+    termsDiv.querySelectorAll(".rm").forEach(b=>{
+      b.addEventListener("click",e=>{ terms.splice(+e.target.dataset.i,1); renderTerms(); draw(); });
+    });
+  }
+
+  // ---- drawing helpers ----
+  function panel(y0,y1,vmin,vmax,label,drawFn){
+    const padL=54, padR=16, x0=padL, x1=W-padR;
+    const mx = t => x0 + (t-TMIN)/(TMAX-TMIN)*(x1-x0);
+    const my = v => y1 - (v-vmin)/(vmax-vmin)*(y1-y0);
+    // grid + axes
+    ctx.strokeStyle=css("--border"); ctx.lineWidth=1;
+    ctx.strokeRect(x0,y0,x1-x0,y1-y0);
+    ctx.fillStyle=css("--muted"); ctx.font="12px sans-serif";
+    for(let t=Math.ceil(TMIN);t<=TMAX;t++){
+      const X=mx(t); ctx.strokeStyle=css("--border"); ctx.globalAlpha=.5;
+      ctx.beginPath(); ctx.moveTo(X,y0); ctx.lineTo(X,y1); ctx.stroke(); ctx.globalAlpha=1;
+      ctx.fillText(t, X-3, y1+14);
+    }
+    // zero line
+    const yz=my(0);
+    ctx.strokeStyle=css("--text"); ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(x0,yz); ctx.lineTo(x1,yz); ctx.stroke();
+    // t=0 axis
+    const xz=mx(0);
+    ctx.beginPath(); ctx.moveTo(xz,y0); ctx.lineTo(xz,y1); ctx.stroke();
+    // v ticks
+    ctx.fillStyle=css("--muted");
+    for(let v=Math.ceil(vmin);v<=vmax;v++){ if(Math.abs(v)<1e-9) continue; ctx.fillText(v, 8, my(v)+4); }
+    ctx.fillStyle=css("--accent"); ctx.font="bold 13px sans-serif";
+    ctx.fillText(label, x0+6, y0+16);
+    drawFn(mx,my);
+  }
+
+  function plotFn(fn,mx,my,color){
+    // dense sampling makes step jumps render as near-vertical segments (proper staircase look)
+    ctx.strokeStyle=color; ctx.lineWidth=2.6; ctx.beginPath();
+    const N=2400;
+    for(let i=0;i<=N;i++){
+      const t=TMIN+(TMAX-TMIN)*i/N, X=mx(t), Y=my(fn(t));
+      if(i===0) ctx.moveTo(X,Y); else ctx.lineTo(X,Y);
+    }
+    ctx.stroke();
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+    // value range for x(t)
+    let vmax=1.2, vmin=-0.2;
+    const N=400;
+    for(let i=0;i<=N;i++){ const t=TMIN+(TMAX-TMIN)*i/N, v=x(t); vmax=Math.max(vmax,v+0.3); vmin=Math.min(vmin,v-0.3); }
+    if(showD){
+      panel(30, 330, vmin, vmax, "x(t)", (mx,my)=>plotFn(x,mx,my,css("--signal")));
+      // derivative panel
+      const imps=impulses();
+      let dvmax=1.0, dvmin=-1.0;
+      for(let i=0;i<=N;i++){ const t=TMIN+(TMAX-TMIN)*i/N, v=dcont(t); dvmax=Math.max(dvmax,v+0.4); dvmin=Math.min(dvmin,v-0.4); }
+      for(const im of imps){ dvmax=Math.max(dvmax,im.a+0.4); dvmin=Math.min(dvmin,im.a-0.4); }
+      panel(380, 690, dvmin, dvmax, "dx/dt", (mx,my)=>{
+        plotFn(dcont,mx,my,css("--system"));
+        // impulses as arrows
+        for(const im of imps){
+          const X=mx(im.k), y0=my(0), y1=my(im.a);
+          const col = im.a>=0 ? css("--real") : css("--imag");
+          ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=3;
+          ctx.beginPath(); ctx.moveTo(X,y0); ctx.lineTo(X,y1); ctx.stroke();
+          // arrowhead
+          const dir = im.a>=0 ? 1 : -1;
+          ctx.beginPath(); ctx.moveTo(X,y1); ctx.lineTo(X-5,y1+dir*9); ctx.lineTo(X+5,y1+dir*9); ctx.closePath(); ctx.fill();
+          ctx.font="bold 12px sans-serif";
+          ctx.fillText((im.a>=0?"+":"")+im.a+"δ(t−"+im.k+")", X+7, y1+dir*2);
+        }
+      });
+    } else {
+      panel(40, 660, vmin, vmax, "x(t)", (mx,my)=>plotFn(x,mx,my,css("--signal")));
+    }
+    renderEq();
+  }
+
+  function renderEq(){
+    if(terms.length===0){ document.getElementById("eq").innerHTML="<span class='k'>Add a term to begin.</span>"; return; }
+    const parts = terms.map(tm=>{
+      const w = tm.w; const fn = tm.type==="step" ? ("u(t−"+tm.k+")") : ("r(t−"+tm.k+")");
+      const wl = (w===1?"":(w===-1?"−":(w<0?w:"+"+w)))+" ";
+      return wl+fn;
+    });
+    let s = parts.join("  ").replace(/^\+\s*/,"");
+    document.getElementById("eq").innerHTML = "<b>x(t) =</b> " + s;
+  }
+
+  // ---- wiring ----
+  document.getElementById("addStep").onclick=()=>{ terms.push({type:"step",w:1,k:1}); renderTerms(); draw(); };
+  document.getElementById("addRamp").onclick=()=>{ terms.push({type:"ramp",w:1,k:0}); renderTerms(); draw(); };
+  document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{
+    terms = PRESETS[b.dataset.p].map(o=>({...o})); renderTerms(); draw();
+  });
+  document.getElementById("showD").onchange=(e)=>{ showD=e.target.checked; draw(); };
+  document.getElementById("theme").onclick=function(){
+    document.body.classList.toggle("dark");
+    this.textContent = document.body.classList.contains("dark") ? "☀ Light" : "🌙 Dark";
+    draw();
+  };
+
+  terms = PRESETS.pulse.map(o=>({...o}));
+  renderTerms(); draw();
+})();
+</script>
+</body>
+</html>

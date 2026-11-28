@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Stability Lab</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51; --grid:#e9ebf2;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f; --grid:#22262f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 600px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px;cursor:crosshair}
+  .controls{flex:0 0 310px;display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+  .card h2{margin:0 0 8px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:6px;font-size:12px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.65}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  .verdict{font-size:18px;font-weight:800;padding:8px 10px;border-radius:8px;text-align:center;margin-bottom:8px}
+  .v-stable{background:rgba(11,110,79,.15);color:var(--real)} .v-marg{background:rgba(90,24,154,.15);color:var(--accent)} .v-unst{background:rgba(193,18,31,.15);color:var(--imag)}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Stability Lab</h1>
+    <p>ECE 302 · <b>drag the root</b> on the s-plane. Watch three things at once: the impulse response, its running area ∫|h|, and what a <i>bounded</i> input does to the output. The verdict flips the instant the root crosses the axis.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="720" aria-label="Stability lab"></canvas>
+    <div class="hint" id="hint"></div>
+  </div>
+  <div class="controls">
+    <div class="card">
+      <div class="verdict" id="verdict"></div>
+      <h2>System</h2>
+      <div class="btns" id="ordb">
+        <button data-o="1" class="sel">1st order: one real root</button>
+        <button data-o="2" class="ghost">2nd order: a conjugate pair</button>
+      </div>
+      <div class="slider"><label>Re λ (drag on the plane, or slide) <span id="rev" class="k"></span></label><input id="re" type="range" min="-2" max="1" step="0.01" value="-0.5"></div>
+      <div class="slider" id="imS" style="display:none"><label>Im λ (ringing frequency) <span id="imv" class="k"></span></label><input id="im" type="range" min="0.5" max="4" step="0.05" value="2"></div>
+    </div>
+    <div class="card">
+      <h2>Bounded test input x(t)</h2>
+      <div class="btns" id="xb">
+        <button data-x="step" class="sel">step u(t)</button>
+        <button data-x="square" class="ghost">square wave</button>
+        <button data-x="match" class="ghost">matched: the mode's own frequency</button>
+      </div>
+      <div class="hint" id="xhint"></div>
+    </div>
+    <div class="card"><h2>Readout</h2><div class="readout" id="ro"></div></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const T1=20, DT=0.01, NT=Math.round(T1/DT)+1;
+  const tt=Array.from({length:NT},(_,i)=>i*DT);
+  const S={order:1, re:-0.5, im:2.0, xk:"step"};
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const $=id=>document.getElementById(id);
+  const css=v=>getComputedStyle(document.body).getPropertyValue(v).trim();
+
+  // impulse response for the chosen roots (unit "gain" chosen so h starts simply)
+  function hfun(t){
+    if(t<0) return 0;
+    if(S.order===1) return Math.exp(S.re*t);                       // h = e^{λt}
+    const s=S.re, w=S.im; return Math.exp(s*t)*Math.sin(w*t);        // h = e^{σt} sin ωt  (roots σ ± jω)
+  }
+  function xfun(){
+    if(S.xk==="step") return t=>t>=0?1:0;
+    if(S.xk==="square"){const P=S.order===2?2*Math.PI/S.im:4; return t=>t>=0?(Math.floor(t/(P/2))%2===0?1:-1):0;}
+    // matched: for 1st order the only "frequency" is 0 -> a step; for 2nd order sin(ωt)
+    if(S.order===1) return t=>t>=0?1:0;
+    const w=S.im; return t=>t>=0?Math.sin(w*t):0;
+  }
+  let R={};
+  function compute(){
+    const h=tt.map(hfun), x=xfun();
+    const absArea=new Float64Array(NT); let a=0;
+    for(let i=0;i<NT;i++){a+=Math.abs(h[i])*DT; absArea[i]=a;}
+    // y = x*h on the grid (x causal, h causal) — midpoint-ish rule
+    const xs=tt.map(t=>x(t+DT/2)), y=new Float64Array(NT);
+    const stride=2;
+    for(let n=0;n<NT;n+=stride){let s=0; for(let k=0;k<=n;k++) s+=xs[k]*h[n-k]; y[n]=s*DT;}
+    for(let n=1;n<NT;n++) if(n%stride) y[n]=y[n-1];
+    const xv=tt.map(x);
+    const eps=1e-9; const verdict = S.re<-eps?"stable":S.re>eps?"unstable":"marginal";
+    R={h,absArea,x:xv,y,verdict};
+  }
+
+  // ---------- drawing ----------
+  const W=cv.width,H=cv.height;
+  const SP={cx:190,cy:200,sz:150,span:2.5};       // s-plane box
+  const PX=400, PR=985, panels=[{top:30,h:200},{top:265,h:200},{top:500,h:200}];
+  function plane(){
+    const {cx,cy,sz,span}=SP; const X=re=>cx+sz*re/span, Y=im=>cy-sz*im/span;
+    ctx.fillStyle=css("--real");ctx.globalAlpha=.07;ctx.fillRect(cx-sz,cy-sz,sz,2*sz);ctx.globalAlpha=1;
+    ctx.fillStyle=css("--imag");ctx.globalAlpha=.05;ctx.fillRect(cx,cy-sz,sz,2*sz);ctx.globalAlpha=1;
+    ctx.strokeStyle=css("--muted");ctx.lineWidth=1;ctx.strokeRect(cx-sz,cy-sz,2*sz,2*sz);
+    ctx.beginPath();ctx.moveTo(cx-sz,cy);ctx.lineTo(cx+sz,cy);ctx.moveTo(cx,cy-sz);ctx.lineTo(cx,cy+sz);ctx.stroke();
+    ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="center";
+    ctx.fillText("Re λ",cx+sz-14,cy+13);ctx.fillText("Im λ",cx+16,cy-sz+12);
+    [-2,-1,0,1,2].forEach(v=>{ctx.fillText(v,X(v),cy+sz+13);});
+    ctx.fillStyle=css("--real");ctx.font="10px sans-serif";ctx.fillText("LEFT: modes decay",cx-sz/2,cy-sz-6);
+    ctx.fillStyle=css("--imag");ctx.fillText("RIGHT: modes grow",cx+sz/2,cy-sz-6);
+    ctx.fillStyle=css("--text");ctx.font="bold 13px sans-serif";ctx.fillText("the characteristic roots — drag the cross",cx,cy-sz-22);
+    const col = R.verdict==="stable"?css("--real"):R.verdict==="unstable"?css("--imag"):css("--accent");
+    ctx.strokeStyle=col;ctx.lineWidth=3;
+    const pts = S.order===1?[[S.re,0]]:[[S.re,S.im],[S.re,-S.im]];
+    pts.forEach(([re,im])=>{const x=X(re),y=Y(im);ctx.beginPath();ctx.moveTo(x-8,y-8);ctx.lineTo(x+8,y+8);ctx.moveTo(x+8,y-8);ctx.lineTo(x-8,y+8);ctx.stroke();});
+    // hit area info
+    plane.X=X; plane.Y=Y;
+    ctx.fillStyle=css("--text");ctx.font="12px sans-serif";ctx.textAlign="left";
+    const lines = S.order===1
+      ? [`root λ = ${S.re.toFixed(2)}`, `mode: e^{${S.re.toFixed(2)} t}`, `h(t) = e^{λt} u(t)`]
+      : [`roots ${S.re.toFixed(2)} ± j${S.im.toFixed(2)}`, `mode: e^{${S.re.toFixed(2)}t}·cos(${S.im.toFixed(2)}t + φ)`, `h(t) = e^{σt} sin(ωt) u(t)`];
+    lines.forEach((s,i)=>ctx.fillText(s,cx-sz,cy+sz+36+i*17));
+    const ver = R.verdict==="stable"?"Re λ < 0: every mode decays":R.verdict==="unstable"?"Re λ > 0: a mode grows":"Re λ = 0: the mode neither grows nor decays";
+    ctx.fillStyle=col;ctx.font="bold 12px sans-serif";ctx.fillText(ver,cx-sz,cy+sz+36+3*17+6);
+  }
+  function panel(p,title,color,arr,opts={}){
+    const ymax=opts.ymax, ymin=opts.ymin??-ymax;
+    const X=t=>PX+(PR-PX)*t/T1, Y=v=>p.top+p.h-(v-ymin)/(ymax-ymin)*p.h;
+    ctx.strokeStyle=css("--grid");ctx.lineWidth=1;for(let g=0;g<=T1;g+=5){ctx.beginPath();ctx.moveTo(X(g),p.top);ctx.lineTo(X(g),p.top+p.h);ctx.stroke();}
+    ctx.strokeStyle=css("--muted");ctx.beginPath();ctx.moveTo(PX,Y(0));ctx.lineTo(PR,Y(0));ctx.stroke();ctx.beginPath();ctx.moveTo(PX,p.top);ctx.lineTo(PX,p.top+p.h);ctx.stroke();
+    ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="right";ctx.fillText(fmt(ymax),PX-4,p.top+10);ctx.fillText(fmt(ymin),PX-4,p.top+p.h);ctx.fillText("0",PX-4,Y(0)+4);
+    ctx.textAlign="center";for(let g=0;g<=T1;g+=5)ctx.fillText(g,X(g),p.top+p.h+13);
+    ctx.textAlign="left";ctx.fillStyle=css("--text");ctx.font="bold 13px sans-serif";ctx.fillText(title,PX+6,p.top+14);
+    if(opts.extra) opts.extra(X,Y);
+    ctx.strokeStyle=color;ctx.lineWidth=2.4;ctx.beginPath();let started=false;
+    for(let i=0;i<NT;i+=2){const v=arr[i]; if(!isFinite(v)) continue; const py=Math.max(p.top-2,Math.min(p.top+p.h+2,Y(v))); const px=X(tt[i]); started?ctx.lineTo(px,py):ctx.moveTo(px,py); started=true;} ctx.stroke();
+  }
+  const fmt=v=>Math.abs(v)>=100?v.toExponential(1):(Math.abs(v)>=10?v.toFixed(0):v.toFixed(1));
+  function nice(m){ if(!isFinite(m)||m<=0) return 1; const p=Math.pow(10,Math.floor(Math.log10(m))); const r=m/p; return (r<=1?1:r<=2?2:r<=5?5:10)*p; }
+  function draw(){
+    ctx.fillStyle=css("--bg");ctx.fillRect(0,0,W,H);
+    plane();
+    const C_h=css("--system"), C_y=css("--real"), C_x=css("--signal"), C_a=css("--accent");
+    const hm=nice(Math.min(1e6,Math.max(...R.h.map(Math.abs))));
+    panel(panels[0],"impulse response h(t) — the mode, kicked",C_h,R.h,{ymax:hm});
+    const am=nice(Math.min(1e6,R.absArea[NT-1]));
+    panel(panels[1],"running area  ∫₀ᵗ |h(τ)| dτ  — does it level off?",C_a,R.absArea,{ymax:am,ymin:0,extra:(X,Y)=>{
+      ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="right";
+      ctx.fillText(R.verdict==="stable"?"levels off: finite area ⇒ BIBO stable":"keeps climbing: infinite area ⇒ NOT BIBO stable",PR-6,panels[1].top+14);ctx.textAlign="left";}});
+    const ym=nice(Math.min(1e6,Math.max(1,...R.y.map(Math.abs))));
+    panel(panels[2],"output y = x∗h for the bounded input (dashed)",C_y,R.y,{ymax:ym,extra:(X,Y)=>{
+      ctx.save();ctx.setLineDash([5,4]);ctx.strokeStyle=C_x;ctx.lineWidth=1.4;ctx.beginPath();
+      for(let i=0;i<NT;i+=2){const px=X(tt[i]),py=Y(R.x[i]);i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);}ctx.stroke();ctx.restore();
+      ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="right";
+      const last=Math.abs(R.y[NT-1]); ctx.fillText(`|y(${T1})| = ${last<1e5?last.toFixed(2):last.toExponential(1)}`,PR-6,panels[2].top+14);ctx.textAlign="left";}});
+    ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="center";ctx.fillText("t",(PX+PR)/2,H-6);
+  }
+  function readout(){
+    const v=$("verdict"); v.className="verdict "+(R.verdict==="stable"?"v-stable":R.verdict==="unstable"?"v-unst":"v-marg");
+    v.textContent = R.verdict==="stable"?"STABLE":R.verdict==="unstable"?"UNSTABLE":"MARGINAL — not stable";
+    const area=R.absArea[NT-1];
+    const areaTxt = R.verdict==="stable" ? `∫|h| ≈ ${area.toFixed(2)} (finite)` : `∫₀²⁰|h| = ${area<1e5?area.toFixed(1):area.toExponential(1)} and still climbing`;
+    const why = R.verdict==="stable" ? "Every bounded input gives |y| ≤ B·∫|h|. Nothing you feed it can run away."
+      : R.verdict==="unstable" ? "The mode grows on its own. Any input that touches it — even a tiny one — is amplified without bound."
+      : "The mode holds its size forever. Most inputs give bounded output, but the MATCHED input (step for a root at 0, sin ωt for ±jω) adds up in phase every cycle: resonance, output ∝ t.";
+    $("ro").innerHTML=`<b>${areaTxt}</b><br><span class="k">${why}</span>`;
+    $("xhint").textContent = S.xk==="match" ? (S.order===1?"For a real root the mode is e^{λt}; its 'frequency' is zero, so the matched input is a constant: a step.":"sin(ωt) at exactly the roots' imaginary part. On the axis this is resonance.") : S.xk==="square"?"Period matched to the mode, so it also resonates when the roots sit on the axis.":"A unit step: the simplest bounded input.";
+    $("hint").textContent = S.order===1
+      ? "Try: slide Re λ from −1 through 0 to +0.3. Watch the area panel: it levels off, then becomes a ramp, then an explosion. The verdict flips exactly at zero."
+      : "Try: put the pair on the axis (Re λ = 0) and choose the matched input: the output ramps up forever. Now nudge Re λ to −0.05: still ringing, but bounded — the envelope is e^{−0.05t}. That 0.05 is the difference between a filter and a disaster.";
+  }
+  function refresh(){compute();draw();readout();}
+
+  // ---------- interaction ----------
+  function syncLabels(){ $("rev").textContent=S.re.toFixed(2); $("imv").textContent=S.im.toFixed(2); $("re").value=S.re; $("im").value=S.im; }
+  let dragging=false;
+  function toPlane(ev){const r=cv.getBoundingClientRect(); const x=(ev.clientX-r.left)*W/r.width, y=(ev.clientY-r.top)*H/r.height;
+    return {re:(x-SP.cx)/SP.sz*SP.span, im:-(y-SP.cy)/SP.sz*SP.span, inside: Math.abs(x-SP.cx)<=SP.sz+20 && Math.abs(y-SP.cy)<=SP.sz+20};}
+  cv.addEventListener("mousedown",ev=>{const p=toPlane(ev); if(!p.inside) return; dragging=true; apply(p);});
+  window.addEventListener("mousemove",ev=>{if(!dragging) return; apply(toPlane(ev));});
+  window.addEventListener("mouseup",()=>dragging=false);
+  function apply(p){ S.re=Math.max(-2,Math.min(1,Math.round(p.re*100)/100)); if(S.order===2) S.im=Math.max(0.5,Math.min(4,Math.round(Math.abs(p.im)*20)/20)); if(Math.abs(S.re)<0.03) S.re=0; syncLabels(); refresh(); }
+  $("ordb").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;S.order=+b.dataset.o;[...$("ordb").children].forEach(c=>{c.className=c===b?"sel":"ghost";});$("imS").style.display=S.order===2?"":"none";refresh();});
+  $("xb").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;S.xk=b.dataset.x;[...$("xb").children].forEach(c=>{c.className=c===b?"sel":"ghost";});refresh();});
+  $("re").addEventListener("input",e=>{S.re=+e.target.value;syncLabels();refresh();});
+  $("im").addEventListener("input",e=>{S.im=+e.target.value;syncLabels();refresh();});
+  $("theme").addEventListener("click",()=>{document.body.classList.toggle("dark");$("theme").textContent=document.body.classList.contains("dark")?"☀️ Light":"🌙 Dark";draw();});
+  if(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches){document.body.classList.add("dark");$("theme").textContent="☀️ Light";}
+
+  syncLabels();refresh();
+  window.__stab={S,R:()=>R,refresh,tt,hfun,xfun};
+})();
+</script>
+</body>
+</html>

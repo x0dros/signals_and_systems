@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Linear Map Explorer (2×2)</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2;
+    --code-bg:#eceef5;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150;
+    --code-bg:#1d2129;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 520px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px;touch-action:none}
+  .controls{flex:0 0 320px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:.04em;color:var(--accent)}
+  .matgrid,.vecgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-width:200px}
+  label{font-size:12px;color:var(--muted);display:block;margin-bottom:2px}
+  input[type=number]{width:100%;padding:7px 8px;border:1px solid var(--input-border);border-radius:7px;font-size:15px;text-align:center;background:var(--input-bg);color:var(--text)}
+  .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:9px 12px;font-size:13px;font-weight:600;color:#fff}
+  .b-go{background:#E76F51} .b-eig{background:#5A189A} .b-reset{background:#8D99AE}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:600}
+  .presets{display:flex;flex-wrap:wrap;gap:6px}
+  .presets button{font-size:12px;padding:6px 9px}
+  .readout{font-size:13px;line-height:1.7}
+  .readout .k{color:var(--muted)}
+  .chip{display:inline-block;padding:1px 7px;border-radius:6px;font-weight:600}
+  .row{display:flex;align-items:center;gap:8px;font-size:13px;margin-top:6px}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Linear Map Explorer — what a 2×2 matrix does to a vector</h1>
+    <p>ECE 302 · enter a matrix <code>A</code> and a vector <code>v</code>, press <b>Transform</b> to watch <code>Av</code>, or <b>Eigenvectors</b> to see the directions <code>A</code> only stretches.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1200" height="1200" aria-label="Cartesian plane"></canvas>
+    <div class="hint">Tip: click anywhere on the plane to set the vector. One grid square = 1 unit.</div>
+  </div>
+
+  <div class="controls">
+    <div class="card">
+      <h2>Matrix A</h2>
+      <div class="matgrid">
+        <div><label>a (row1,col1)</label><input id="a" type="number" step="0.5" value="2"></div>
+        <div><label>b (row1,col2)</label><input id="b" type="number" step="0.5" value="1"></div>
+        <div><label>c (row2,col1)</label><input id="c" type="number" step="0.5" value="1"></div>
+        <div><label>d (row2,col2)</label><input id="d" type="number" step="0.5" value="2"></div>
+      </div>
+      <h2 style="margin-top:14px">Vector v</h2>
+      <div class="vecgrid">
+        <div><label>x</label><input id="vx" type="number" step="0.5" value="2"></div>
+        <div><label>y</label><input id="vy" type="number" step="0.5" value="1"></div>
+      </div>
+      <div class="btns">
+        <button class="b-go" id="go">▶ Transform  (v → Av)</button>
+        <button class="b-eig" id="eig">Eigenvectors</button>
+        <button class="b-reset ghost" id="reset">Reset</button>
+      </div>
+      <div class="row">
+        <input type="checkbox" id="grid"> <label for="grid" style="margin:0;color:var(--text)">also show the transformed grid (the whole-space warp)</label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Presets</h2>
+      <div class="presets">
+        <button class="ghost" data-m="1,0,0,1">Identity</button>
+        <button class="ghost" data-m="2,0,0,2">Scale ×2</button>
+        <button class="ghost" data-m="0,-1,1,0">Rotate 90°</button>
+        <button class="ghost" data-m="1,1,0,1">Shear</button>
+        <button class="ghost" data-m="1,0,0,-1">Reflect (x-axis)</button>
+        <button class="ghost" data-m="2,1,1,2">Symmetric</button>
+        <button class="ghost" data-m="1,2,2,1">Saddle</button>
+        <button class="ghost" data-m="2,1,0,2">Singular-ish</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Readout</h2>
+      <div class="readout" id="readout"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const THEMES = {
+    light:{ navy:"#1D3557", accent:"#5A189A", green:"#0B6E4F", red:"#C1121F",
+            orange:"#E76F51", muted:"#8D99AE", grid:"#dfe3ec", gridT:"#e7dbf5",
+            axis:"#33384a", tick:"#8D99AE", bg:"#ffffff" },
+    dark:{  navy:"#cdd9ee", accent:"#b07be8", green:"#3ddc97", red:"#ff6b6b",
+            orange:"#ff8a66", muted:"#9aa3b2", grid:"#262b35", gridT:"#3a2d52",
+            axis:"#c7ccd8", tick:"#9aa3b2", bg:"#000000" }
+  };
+  let C = THEMES.light;
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  const VIEW = 8;
+  let W = cv.width, H = cv.height;
+
+  const state = { A:[[2,1],[1,2]], v:[2,1], showEigen:false, morphGrid:false, anim:null, result:null };
+
+  // ---------- math ----------
+  const mul = (A,p)=>[A[0][0]*p[0]+A[0][1]*p[1], A[1][0]*p[0]+A[1][1]*p[1]];
+  const lerpM = (A,s)=>[[(1-s)+s*A[0][0], s*A[0][1]],[s*A[1][0], (1-s)+s*A[1][1]]];
+  const norm = (p)=>{const L=Math.hypot(p[0],p[1])||1;return [p[0]/L,p[1]/L];};
+  const r3 = (x)=>Math.abs(x)<1e-9?0:Math.round(x*1000)/1000;
+
+  function eigen(A){
+    const a=A[0][0],b=A[0][1],c=A[1][0],d=A[1][1];
+    const tr=a+d, det=a*d-b*c, disc=tr*tr-4*det;
+    if(disc >= -1e-9){
+      const s=Math.sqrt(Math.max(0,disc));
+      const l1=(tr+s)/2, l2=(tr-s)/2;
+      return {real:true, det, tr, disc, lambdas:[l1,l2], vectors:[eigvec(A,l1), eigvec(A,l2)]};
+    }
+    return {real:false, det, tr, disc, re:tr/2, im:Math.sqrt(-disc)/2};
+  }
+  function eigvec(A,l){
+    const a=A[0][0],b=A[0][1],c=A[1][0],d=A[1][1];
+    if(Math.abs(b)>1e-9) return norm([b, l-a]);
+    if(Math.abs(c)>1e-9) return norm([l-d, c]);
+    return Math.abs(l-a) < Math.abs(l-d) ? [1,0] : [0,1];
+  }
+
+  // ---------- transforms ----------
+  function scale(){ return (Math.min(W,H)/2)/VIEW; }
+  function w2s(x,y){ const s=scale(); return [W/2 + x*s, H/2 - y*s]; }
+  function s2w(px,py){ const s=scale(); return [(px - W/2)/s, (H/2 - py)/s]; }
+
+  // ---------- drawing ----------
+  function clear(){ ctx.fillStyle=C.bg; ctx.fillRect(0,0,W,H); }
+  function drawGrid(){
+    ctx.lineWidth=1; ctx.strokeStyle=C.grid;
+    for(let i=-VIEW;i<=VIEW;i++){
+      let p1=w2s(i,-VIEW), p2=w2s(i,VIEW);
+      ctx.beginPath(); ctx.moveTo(p1[0],p1[1]); ctx.lineTo(p2[0],p2[1]); ctx.stroke();
+      let q1=w2s(-VIEW,i), q2=w2s(VIEW,i);
+      ctx.beginPath(); ctx.moveTo(q1[0],q1[1]); ctx.lineTo(q2[0],q2[1]); ctx.stroke();
+    }
+    ctx.lineWidth=2; ctx.strokeStyle=C.axis;
+    let ax1=w2s(-VIEW,0), ax2=w2s(VIEW,0);
+    ctx.beginPath(); ctx.moveTo(ax1[0],ax1[1]); ctx.lineTo(ax2[0],ax2[1]); ctx.stroke();
+    let ay1=w2s(0,-VIEW), ay2=w2s(0,VIEW);
+    ctx.beginPath(); ctx.moveTo(ay1[0],ay1[1]); ctx.lineTo(ay2[0],ay2[1]); ctx.stroke();
+    ctx.fillStyle=C.tick; ctx.font="20px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="top";
+    for(let i=-VIEW;i<=VIEW;i++){ if(i===0) continue; let p=w2s(i,0); ctx.fillText(i, p[0], p[1]+4); }
+    ctx.textAlign="left"; ctx.textBaseline="middle";
+    for(let i=-VIEW;i<=VIEW;i++){ if(i===0) continue; let p=w2s(0,i); ctx.fillText(i, p[0]+5, p[1]); }
+  }
+  function drawTransformedGrid(M){
+    ctx.lineWidth=1.4; ctx.strokeStyle=C.gridT;
+    for(let i=-VIEW;i<=VIEW;i++){
+      let a=mul(M,[i,-VIEW]), b=mul(M,[i,VIEW]);
+      let pa=w2s(a[0],a[1]), pb=w2s(b[0],b[1]);
+      ctx.beginPath(); ctx.moveTo(pa[0],pa[1]); ctx.lineTo(pb[0],pb[1]); ctx.stroke();
+      let c=mul(M,[-VIEW,i]), d=mul(M,[VIEW,i]);
+      let pc=w2s(c[0],c[1]), pd=w2s(d[0],d[1]);
+      ctx.beginPath(); ctx.moveTo(pc[0],pc[1]); ctx.lineTo(pd[0],pd[1]); ctx.stroke();
+    }
+  }
+  function arrow(x,y,color,width,dashed,label){
+    const o=w2s(0,0), t=w2s(x,y);
+    ctx.save();
+    ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=width;
+    ctx.setLineDash(dashed?[10,8]:[]);
+    ctx.beginPath(); ctx.moveTo(o[0],o[1]); ctx.lineTo(t[0],t[1]); ctx.stroke();
+    ctx.setLineDash([]);
+    const ang=Math.atan2(t[1]-o[1], t[0]-o[0]); const len=16+width*2;
+    ctx.beginPath();
+    ctx.moveTo(t[0],t[1]);
+    ctx.lineTo(t[0]-len*Math.cos(ang-0.4), t[1]-len*Math.sin(ang-0.4));
+    ctx.lineTo(t[0]-len*Math.cos(ang+0.4), t[1]-len*Math.sin(ang+0.4));
+    ctx.closePath(); ctx.fill();
+    if(label){ ctx.font="bold 22px sans-serif"; ctx.fillText(label, t[0]+10, t[1]-10); }
+    ctx.restore();
+  }
+  function eigLine(u,color,lam,idx){
+    const big=VIEW*1.4;
+    const p1=w2s(-big*u[0], -big*u[1]), p2=w2s(big*u[0], big*u[1]);
+    ctx.save();
+    ctx.strokeStyle=color; ctx.lineWidth=2; ctx.setLineDash([8,7]);
+    ctx.beginPath(); ctx.moveTo(p1[0],p1[1]); ctx.lineTo(p2[0],p2[1]); ctx.stroke();
+    ctx.restore();
+    arrow(u[0]*2.6, u[1]*2.6, color, 4, false, "λ"+idx+"="+r3(lam));
+  }
+  function render(){
+    clear();
+    let M = state.anim ? lerpM(state.A, state.anim.s) : state.A;
+    if(state.morphGrid) drawTransformedGrid(M);
+    drawGrid();
+    if(state.showEigen){
+      const e=eigen(state.A);
+      if(e.real){ eigLine(e.vectors[1], C.accent, e.lambdas[1], 2); eigLine(e.vectors[0], C.green, e.lambdas[0], 1); }
+    }
+    if(state.anim){
+      const Ms=lerpM(state.A, state.anim.s);
+      const tip=mul(Ms, state.v);
+      arrow(state.v[0], state.v[1], C.muted, 3, true, null);
+      arrow(tip[0], tip[1], C.orange, 5, false, null);
+    } else if(state.result){
+      arrow(state.v[0], state.v[1], C.muted, 3, true, "v");
+      arrow(state.result[0], state.result[1], C.orange, 5, false, "Av");
+    } else {
+      arrow(state.v[0], state.v[1], C.navy, 5, false, "v");
+    }
+    updateReadout();
+  }
+  function updateReadout(){
+    const A=state.A, e=eigen(A);
+    let html = `<span class="k">A =</span> [[${r3(A[0][0])}, ${r3(A[0][1])}], [${r3(A[1][0])}, ${r3(A[1][1])}]]<br>`;
+    html += `<span class="k">v =</span> (${r3(state.v[0])}, ${r3(state.v[1])})`;
+    if(state.result) html += ` &nbsp;→&nbsp; <b style="color:${C.orange}">Av = (${r3(state.result[0])}, ${r3(state.result[1])})</b>`;
+    html += `<br><span class="k">det A =</span> ${r3(e.det)} &nbsp; <span class="k">trace =</span> ${r3(e.tr)}<br>`;
+    if(e.real){
+      html += `<span class="k">eigenvalues:</span> <span class="chip" style="color:${C.green}">λ1 = ${r3(e.lambdas[0])}</span> &nbsp; <span class="chip" style="color:${C.accent}">λ2 = ${r3(e.lambdas[1])}</span><br>`;
+      html += `<span class="k">eigenvectors:</span><br>`;
+      html += `&nbsp;<span style="color:${C.green}">v1 ≈ (${r3(e.vectors[0][0])}, ${r3(e.vectors[0][1])})</span><br>`;
+      html += `&nbsp;<span style="color:${C.accent}">v2 ≈ (${r3(e.vectors[1][0])}, ${r3(e.vectors[1][1])})</span>`;
+      if(Math.abs(e.disc)<1e-6) html += `<br><span class="k">(repeated eigenvalue)</span>`;
+    } else {
+      html += `<span class="k">eigenvalues:</span> ${r3(e.re)} ± ${r3(e.im)}i<br>`;
+      html += `<span class="k">complex → rotation; no real eigenvector directions.</span>`;
+    }
+    document.getElementById("readout").innerHTML = html;
+  }
+
+  // ---------- animation ----------
+  function startTransform(){
+    readInputs(); state.result=null;
+    state.anim={s:0, t0:performance.now(), dur:950};
+    requestAnimationFrame(stepAnim);
+  }
+  function ease(t){ return t<0.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2; }
+  function stepAnim(now){
+    const a=state.anim; if(!a) return;
+    let p=Math.min(1,(now-a.t0)/a.dur);
+    a.s=ease(p); render();
+    if(p<1){ requestAnimationFrame(stepAnim); }
+    else { state.result=mul(state.A, state.v); state.anim=null; render(); }
+  }
+
+  // ---------- inputs ----------
+  function readInputs(){
+    const g=id=>parseFloat(document.getElementById(id).value)||0;
+    state.A=[[g("a"),g("b")],[g("c"),g("d")]];
+    state.v=[g("vx"),g("vy")];
+  }
+  function writeMatrix(m){
+    document.getElementById("a").value=m[0]; document.getElementById("b").value=m[1];
+    document.getElementById("c").value=m[2]; document.getElementById("d").value=m[3];
+  }
+  ["a","b","c","d","vx","vy"].forEach(id=>{
+    document.getElementById(id).addEventListener("input",()=>{ readInputs(); state.result=null; state.anim=null; render(); });
+  });
+  document.getElementById("go").addEventListener("click", startTransform);
+  document.getElementById("eig").addEventListener("click", ()=>{ readInputs(); state.showEigen=!state.showEigen; render(); });
+  document.getElementById("reset").addEventListener("click", ()=>{ state.result=null; state.anim=null; state.showEigen=false; render(); });
+  document.getElementById("grid").addEventListener("change",(e)=>{ state.morphGrid=e.target.checked; render(); });
+  document.querySelectorAll(".presets button").forEach(btn=>{
+    btn.addEventListener("click",()=>{ writeMatrix(btn.dataset.m.split(",").map(Number)); readInputs(); state.result=null; state.anim=null; render(); });
+  });
+  const themeBtn=document.getElementById("theme");
+  themeBtn.addEventListener("click",()=>{
+    const dark=document.body.classList.toggle("dark");
+    C = dark ? THEMES.dark : THEMES.light;
+    themeBtn.textContent = dark ? "☀ Light" : "🌙 Dark";
+    render();
+  });
+  cv.addEventListener("pointerdown",(ev)=>{
+    const rect=cv.getBoundingClientRect();
+    const px=(ev.clientX-rect.left)*(cv.width/rect.width);
+    const py=(ev.clientY-rect.top)*(cv.height/rect.height);
+    let w=s2w(px,py);
+    const snap=v=>Math.round(v*4)/4;
+    state.v=[snap(w[0]),snap(w[1])];
+    document.getElementById("vx").value=state.v[0]; document.getElementById("vy").value=state.v[1];
+    state.result=null; state.anim=null; render();
+  });
+
+  readInputs(); render();
+})();
+</script>
+</body>
+</html>

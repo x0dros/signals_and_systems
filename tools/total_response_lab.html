@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Total Response Lab</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51; --grid:#e9ebf2;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f; --grid:#22262f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 600px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 310px;display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+  .card h2{margin:0 0 8px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:6px;font-size:12px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.65}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+  .ok{color:var(--real);font-weight:700}
+  .zi{color:var(--accent);font-weight:700}.zs{color:var(--real);font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Total Response Lab</h1>
+    <p>ECE 302 · a system has two causes of output — <b>stored energy</b> (initial conditions) and <b>the input</b>. Solve each alone, add them, and get everything together. Drag the roots around the <i>s</i>-plane by changing the system.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="720" aria-label="Total response lab"></canvas>
+    <div class="hint" id="hint"></div>
+  </div>
+  <div class="controls">
+    <div class="card">
+      <h2>Split the total response…</h2>
+      <div class="btns" id="splitb">
+        <button data-s="cause" class="sel">by CAUSE: zero-input + zero-state</button>
+        <button data-s="shape" class="ghost">by SHAPE: natural + forced</button>
+      </div>
+      <div class="hint" id="shint"></div>
+    </div>
+    <div class="card">
+      <h2>System</h2>
+      <div class="btns" id="ordb">
+        <button data-o="1" class="sel">1st order: RC y′ + y = x</button>
+        <button data-o="2" class="ghost">2nd order: y″ + 2ζωₙy′ + ωₙ²y = ωₙ²x</button>
+      </div>
+      <div class="slider" id="rcS"><label>RC <span id="rcv" class="k"></span></label><input id="rc" type="range" min="0.2" max="3" step="0.05" value="1"></div>
+      <div class="slider" id="zS" style="display:none"><label>ζ (damping) <span id="zv" class="k"></span></label><input id="z" type="range" min="0.05" max="2.5" step="0.05" value="0.3"></div>
+      <div class="slider" id="wS" style="display:none"><label>ωₙ (natural frequency) <span id="wv" class="k"></span></label><input id="w" type="range" min="0.5" max="4" step="0.1" value="2"></div>
+    </div>
+    <div class="card">
+      <h2>Initial conditions (stored energy)</h2>
+      <div class="slider"><label>y(0) <span id="y0v" class="k"></span></label><input id="y0" type="range" min="-2" max="2" step="0.1" value="0.8"></div>
+      <div class="slider" id="y1S" style="display:none"><label>y′(0) <span id="y1v" class="k"></span></label><input id="y1" type="range" min="-4" max="4" step="0.1" value="0"></div>
+    </div>
+    <div class="card">
+      <h2>Input x(t)</h2>
+      <div class="btns" id="xb">
+        <button data-x="none" class="ghost">none</button>
+        <button data-x="step" class="sel">step u(t)</button>
+        <button data-x="pulse" class="ghost">pulse [0,2]</button>
+        <button data-x="sine" class="ghost">sin(2t)·u(t)</button>
+        <button data-x="exp" class="ghost">e^{st}·u(t)</button>
+      </div>
+      <div class="slider" id="sS" style="display:none"><label>input rate s <span id="sv" class="k"></span> <span id="sres" class="ok"></span></label><input id="s" type="range" min="-3" max="1" step="0.05" value="-0.5"></div>
+    </div>
+    <div class="card"><h2>Readout</h2><div class="readout" id="ro"></div></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const T1=12, DT=0.005, NT=Math.round(T1/DT)+1;
+  const tt=Array.from({length:NT},(_,i)=>i*DT);
+  const S={order:1, RC:1, z:0.3, wn:2, y0:0.8, y1:0, xk:"step", s:-0.5, split:"cause"};
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const $=id=>document.getElementById(id);
+  const css=v=>getComputedStyle(document.body).getPropertyValue(v).trim();
+
+  // ---------- input ----------
+  function xfun(k){
+    if(k==="none") return t=>0;
+    if(k==="step") return t=>t>=0?1:0;
+    if(k==="pulse") return t=>(t>=0&&t<2)?1:0;
+    if(k==="exp"){const s0=S.s;return t=>t>=0?Math.exp(s0*t):0;}
+    return t=>t>=0?Math.sin(2*t):0;
+  }
+  // ---------- roots & analytic pieces ----------
+  function roots(){
+    if(S.order===1) return [{re:-1/S.RC,im:0}];
+    const a=-S.z*S.wn, d=S.z*S.z-1;
+    if(d>1e-9){const r=S.wn*Math.sqrt(d);return [{re:a+r,im:0},{re:a-r,im:0}];}
+    if(Math.abs(d)<=1e-9) return [{re:a,im:0},{re:a,im:0}];
+    const wd=S.wn*Math.sqrt(-d);return [{re:a,im:wd},{re:a,im:-wd}];
+  }
+  function kind(){ if(S.order===1) return "first"; const d=S.z*S.z-1; return d>1e-9?"over":Math.abs(d)<=1e-9?"critical":"under"; }
+  // analytic zero-input response
+  function zirAnalytic(t){
+    if(S.order===1) return S.y0*Math.exp(-t/S.RC);
+    const r=roots(), k=kind();
+    if(k==="over"){const l1=r[0].re,l2=r[1].re;const A=(S.y1-l2*S.y0)/(l1-l2),B=S.y0-A;return A*Math.exp(l1*t)+B*Math.exp(l2*t);}
+    if(k==="critical"){const l=r[0].re;return (S.y0+(S.y1-l*S.y0)*t)*Math.exp(l*t);}
+    const s=r[0].re,wd=r[0].im;return Math.exp(s*t)*(S.y0*Math.cos(wd*t)+(S.y1-s*S.y0)/wd*Math.sin(wd*t));
+  }
+  // analytic impulse response
+  function hAnalytic(t){
+    if(t<0) return 0;
+    if(S.order===1) return Math.exp(-t/S.RC)/S.RC;
+    const r=roots(), k=kind(), w2=S.wn*S.wn;
+    if(k==="over"){const l1=r[0].re,l2=r[1].re;return w2*(Math.exp(l1*t)-Math.exp(l2*t))/(l1-l2);}
+    if(k==="critical"){return w2*t*Math.exp(r[0].re*t);}
+    const s=r[0].re,wd=r[0].im;return (w2/wd)*Math.exp(s*t)*Math.sin(wd*t);
+  }
+  // 1st-order zero-state response to e^{st}u(t): (e^{st} - e^{-t/RC})/(1+RC s), or t e^{st}/RC at resonance
+  function zsExpAnalytic(t){
+    if(t<0) return 0; const s0=S.s, a=-1/S.RC;
+    if(Math.abs(1+S.RC*s0)<1e-6) return t*Math.exp(a*t)/S.RC;
+    return (Math.exp(s0*t)-Math.exp(a*t))/(1+S.RC*s0);
+  }
+  // forced response = the particular solution shaped like the input (DC gain is 1 for both systems)
+  function forcedFun(){
+    const k=S.xk;
+    if(k==="none") return t=>0;
+    if(k==="step"||k==="pulse") return xfun(k);                 // piecewise-constant input: destination = the input itself
+    if(k==="sine"){ const w=2; let re,im;                       // y_f = Im[ G e^{jwt} ], G = 1/(1+jwRC) or wn^2/(wn^2-w^2+j2 z wn w)
+      if(S.order===1){const d=1+w*w*S.RC*S.RC; re=1/d; im=-w*S.RC/d;}
+      else{const a=S.wn*S.wn-w*w, b=2*S.z*S.wn*w, d=a*a+b*b; re=S.wn*S.wn*a/d; im=-S.wn*S.wn*b/d;}
+      return t=>t>=0?(re*Math.sin(w*t)+im*Math.cos(w*t)):0; }
+    // exp: y_f = e^{st} / (characteristic polynomial at s), unless s is a root (resonance: no clean split)
+    const s0=S.s; const den = S.order===1 ? (1+S.RC*s0) : (s0*s0+2*S.z*S.wn*s0+S.wn*S.wn)/(S.wn*S.wn);
+    if(Math.abs(den)<1e-6) return null;
+    return t=>t>=0?Math.exp(s0*t)/den:0;
+  }
+  // ---------- numerical solver (RK4) of the differential equation itself ----------
+  function solve(x, y0, y1){
+    const y=new Float64Array(NT);
+    if(S.order===1){
+      let v=y0; const f=(t,v)=>(x(t)-v)/S.RC;
+      for(let i=0;i<NT;i++){y[i]=v; if(i===NT-1)break; const t=tt[i];
+        const k1=f(t,v),k2=f(t+DT/2,v+DT/2*k1),k3=f(t+DT/2,v+DT/2*k2),k4=f(t+DT,v+DT*k3);
+        v+=DT/6*(k1+2*k2+2*k3+k4);}
+    }else{
+      let p=y0,q=y1; const a=2*S.z*S.wn,b=S.wn*S.wn;
+      const f=(t,p,q)=>[q, b*x(t)-a*q-b*p];
+      for(let i=0;i<NT;i++){y[i]=p; if(i===NT-1)break; const t=tt[i];
+        const k1=f(t,p,q),k2=f(t+DT/2,p+DT/2*k1[0],q+DT/2*k1[1]),k3=f(t+DT/2,p+DT/2*k2[0],q+DT/2*k2[1]),k4=f(t+DT,p+DT*k3[0],q+DT*k3[1]);
+        p+=DT/6*(k1[0]+2*k2[0]+2*k3[0]+k4[0]); q+=DT/6*(k1[1]+2*k2[1]+2*k3[1]+k4[1]);}
+    }
+    return y;
+  }
+  // convolution x*h on the grid (midpoint rule) — the Lecture 7 route to the zero-state response
+  function convXH(x){
+    const h=tt.map(hAnalytic), xs=tt.map(t=>x(t+DT/2)), y=new Float64Array(NT);
+    for(let n=0;n<NT;n+=1){let s=0; for(let k=0;k<=n;k++) s+=xs[k]*h[n-k]; y[n]=s*DT;}
+    return y;
+  }
+  function convXHsparse(x,stride){ // cheaper for live redraw: evaluate every `stride` samples
+    const h=tt.map(hAnalytic), xs=tt.map(t=>x(t+DT/2)), out=[];
+    for(let n=0;n<NT;n+=stride){let s=0; for(let k=0;k<=n;k++) s+=xs[k]*h[n-k]; out.push([tt[n],s*DT]);}
+    return out;
+  }
+
+  let R={};
+  function compute(){
+    const x=xfun(S.xk);
+    const zi=solve(t=>0,S.y0,S.y1), zs=solve(x,0,0), tot=solve(x,S.y0,S.y1);
+    const zia=tt.map(zirAnalytic);
+    let dSum=0,dZi=0; for(let i=0;i<NT;i++){dSum=Math.max(dSum,Math.abs(tot[i]-zi[i]-zs[i])); dZi=Math.max(dZi,Math.abs(zi[i]-zia[i]));}
+    const conv=convXHsparse(x,40); let dConv=0; conv.forEach(([t,v],j)=>{dConv=Math.max(dConv,Math.abs(v-zs[j*40]));});
+    const ff=forcedFun(); let frc=null, nat=null, dRes=null;
+    if(ff){ frc=tt.map(ff); nat=tot.map((v,i)=>v-frc[i]);
+      // does the forced part satisfy the rule by itself? (1st order, central differences, away from input jumps)
+      if(S.order===1){ dRes=0; for(let i=2;i<NT-2;i++){ const t=tt[i]; if(S.xk==="pulse"&&Math.abs(t-2)<0.05) continue; if(t<0.05) continue;
+        const d=(frc[i+1]-frc[i-1])/(2*DT); dRes=Math.max(dRes,Math.abs(S.RC*d+frc[i]-x(t))); } }
+    }
+    R={x,zi,zs,tot,zia,conv,dSum,dZi,dConv,frc,nat,dRes,roots:roots(),kind:kind()};
+  }
+
+  // ---------- drawing ----------
+  const W=cv.width,H=cv.height;
+  const L=58, PR=700, PT=[34,264,494], PH=196; // three panels
+  function yl(arrs){let m=1; arrs.forEach(a=>{for(let i=0;i<a.length;i++) m=Math.max(m,Math.abs(a[i]));}); return Math.min(Math.ceil(m*1.15*2)/2,6);}
+  function panel(top,title,color,arr,extra){
+    const ym=panel.ym, X=t=>L+(PR-L)*t/T1, Y=v=>top+PH/2-(v/ym)*(PH/2-12);
+    ctx.strokeStyle=css("--grid");ctx.lineWidth=1;
+    for(let g=0;g<=T1;g+=2){ctx.beginPath();ctx.moveTo(X(g),top);ctx.lineTo(X(g),top+PH);ctx.stroke();}
+    ctx.strokeStyle=css("--muted");ctx.beginPath();ctx.moveTo(L,Y(0));ctx.lineTo(PR,Y(0));ctx.stroke();
+    ctx.beginPath();ctx.moveTo(L,top);ctx.lineTo(L,top+PH);ctx.stroke();
+    ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="right";
+    ctx.fillText((ym).toFixed(1),L-5,Y(ym)+4);ctx.fillText("0",L-5,Y(0)+4);ctx.fillText((-ym).toFixed(1),L-5,Y(-ym)+4);
+    ctx.textAlign="center"; for(let g=0;g<=T1;g+=2) ctx.fillText(g,X(g),top+PH+13);
+    ctx.textAlign="left";ctx.fillStyle=css("--text");ctx.font="bold 13px sans-serif";ctx.fillText(title,L+6,top+14);
+    if(extra) extra(X,Y);
+    ctx.strokeStyle=color;ctx.lineWidth=2.6;ctx.beginPath();
+    for(let i=0;i<NT;i+=2){const px=X(tt[i]),py=Y(arr[i]); i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);} ctx.stroke();
+    ctx.fillStyle=color;ctx.beginPath();ctx.arc(X(0),Y(arr[0]),4.5,0,7);ctx.fill();
+  }
+  function dashed(X,Y,arr,color){ctx.save();ctx.setLineDash([6,5]);ctx.strokeStyle=color;ctx.lineWidth=1.6;ctx.globalAlpha=.75;ctx.beginPath();
+    for(let i=0;i<NT;i+=2){const px=X(tt[i]),py=Y(arr[i]); i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);} ctx.stroke();ctx.restore();}
+  function splane(){
+    const cx=850,cy=150,sz=110, r=R.roots;
+    const span=Math.max(3, ...r.map(q=>Math.abs(q.re)*1.3), ...r.map(q=>Math.abs(q.im)*1.3));
+    const X=re=>cx+sz*re/span, Y=im=>cy-sz*im/span;
+    ctx.fillStyle=css("--real");ctx.globalAlpha=.07;ctx.fillRect(cx-sz,cy-sz,sz,2*sz);ctx.globalAlpha=1;
+    ctx.strokeStyle=css("--muted");ctx.lineWidth=1;ctx.strokeRect(cx-sz,cy-sz,2*sz,2*sz);
+    ctx.beginPath();ctx.moveTo(cx-sz,cy);ctx.lineTo(cx+sz,cy);ctx.moveTo(cx,cy-sz);ctx.lineTo(cx,cy+sz);ctx.stroke();
+    ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="center";
+    ctx.fillText("Re λ",cx+sz-14,cy+13);ctx.fillText("Im λ",cx+16,cy-sz+12);ctx.fillText("−"+span.toFixed(0),cx-sz,cy+sz+13);ctx.fillText("0",cx,cy+sz+13);
+    ctx.fillStyle=css("--text");ctx.font="bold 13px sans-serif";ctx.fillText("characteristic roots",cx,cy-sz-10);
+    ctx.strokeStyle=css("--accent");ctx.lineWidth=3;
+    r.forEach(q=>{const x=X(q.re),y=Y(q.im);ctx.beginPath();ctx.moveTo(x-7,y-7);ctx.lineTo(x+7,y+7);ctx.moveTo(x+7,y-7);ctx.lineTo(x-7,y+7);ctx.stroke();});
+    ctx.fillStyle=css("--real");ctx.font="10px sans-serif";ctx.fillText("left half-plane:",cx-sz/2,cy-sz+14);ctx.fillText("modes decay",cx-sz/2,cy-sz+26);
+    // mode text
+    ctx.textAlign="left";ctx.fillStyle=css("--text");ctx.font="12px sans-serif";
+    const lines=[];
+    if(S.order===1){lines.push("RC·λ + 1 = 0","λ = −1/RC = "+fmt(-1/S.RC),"mode: e^{λt}, time constant RC = "+S.RC.toFixed(2));}
+    else{lines.push("λ² + 2ζωₙλ + ωₙ² = 0");
+      if(R.kind==="over")lines.push("ζ>1 overdamped: two real roots",fmt(r[0].re)+",  "+fmt(r[1].re),"modes: e^{λ₁t}, e^{λ₂t}");
+      else if(R.kind==="critical")lines.push("ζ=1 critically damped: repeated root",fmt(r[0].re),"modes: e^{λt}, t·e^{λt}");
+      else lines.push("ζ<1 underdamped: complex pair",fmt(r[0].re)+" ± j"+fmt(r[0].im),"mode: e^{σt}cos(ω_d t+φ)");}
+    lines.forEach((s,i)=>ctx.fillText(s,cx-sz,cy+sz+36+i*17));
+  }
+  const fmt=v=>(Math.abs(v)<1e-9?0:v).toFixed(2);
+  function draw(){
+    ctx.fillStyle=css("--bg");ctx.fillRect(0,0,W,H);
+    const C_zi=css("--accent"),C_zs=css("--real"),C_x=css("--signal"),C_n=css("--imag");
+    if(S.split==="shape"){
+      if(!R.frc){ panel.ym=yl([R.tot]); panel(PT[2],"total  y",css("--text"),R.tot);
+        ctx.fillStyle=C_n;ctx.font="bold 14px sans-serif";ctx.textAlign="center";ctx.fillText("RESONANCE: the input IS the mode, so there is no 'shaped like the input' vs 'shaped like the mode'.",(L+PR)/2,PT[0]+90);
+        ctx.font="12px sans-serif";ctx.fillText("The response is t·e^{st}: a third shape. Nudge s off the root to get the split back.",(L+PR)/2,PT[0]+112);ctx.textAlign="left"; }
+      else {
+      panel.ym=yl([R.nat,R.frc,R.tot]);
+      panel(PT[0],"natural  y_n  — shaped like the MODE(S): the system's own motion, dying out",C_n,R.nat,(X,Y)=>{
+        ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="right";ctx.fillText(`y_n(0) = ${R.nat[0].toFixed(2)} = start − destination`,PR-6,PT[0]+14);ctx.textAlign="left";});
+      panel(PT[1],"forced  y_f  — shaped like the INPUT: the destination (steady state)",C_zs,R.frc,(X,Y)=>{
+        dashed(X,Y,tt.map(R.x),C_x);
+        ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="right";ctx.fillText("dashed: x(t)",PR-6,PT[1]+14);ctx.textAlign="left";});
+      panel(PT[2],"total  y = y_n + y_f  — transient + steady state",css("--text"),R.tot,(X,Y)=>{dashed(X,Y,R.nat,C_n);dashed(X,Y,R.frc,C_zs);
+        ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="right";ctx.fillText("dashed: the two pieces",PR-6,PT[2]+14);ctx.textAlign="left";});
+      }
+      ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="center";ctx.fillText("t",(L+PR)/2,H-8);
+      splane();
+      ctx.textAlign="left";ctx.fillStyle=css("--text");ctx.font="12px sans-serif";
+      const eq2=S.order===1?`${S.RC.toFixed(2)}·y′ + y = x`:`y″ + ${(2*S.z*S.wn).toFixed(2)}·y′ + ${(S.wn*S.wn).toFixed(2)}·y = ${(S.wn*S.wn).toFixed(2)}·x`;
+      ctx.fillText("the rule:  "+eq2,740,470);
+      ctx.fillText(`ICs: y(0) = ${S.y0.toFixed(1)}`+(S.order===2?`,  y′(0) = ${S.y1.toFixed(1)}`:""),740,490);
+      ctx.fillText("input: "+({none:"x = 0",step:"x = u(t)",pulse:"x = rect on [0,2)",sine:"x = sin(2t)·u(t)",exp:`x = e^{${S.s.toFixed(2)}t}·u(t)`})[S.xk],740,510);
+      if(R.frc){ ctx.fillStyle=css("--real");ctx.font="bold 12px sans-serif";
+        ctx.fillText(R.dRes!==null?`forced part obeys the rule alone: residual ${R.dRes.toExponential(1)}`:"forced part = particular solution",740,545);
+        ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";
+        const left = S.order===1 ? Math.abs(R.nat[Math.round(5*S.RC/DT)]||0) : NaN;
+        ctx.fillText(S.order===1?`natural part left at t = 5RC: ${left.toExponential(1)} (0.7% of its start)`:"natural part: sum of the modes, fitted to the ICs",740,561);
+        ctx.fillText("steady state = what remains once y_n has died",740,585); }
+      return;
+    }
+    panel.ym=yl([R.zi,R.zs,R.tot]);
+    panel(PT[0],"zero-input  y_zi  — stored energy only, x = 0",C_zi,R.zi);
+    panel(PT[1],"zero-state  y_zs  — input only, y(0) = 0"+(S.order===2?", y′(0) = 0":""),C_zs,R.zs,(X,Y)=>{
+      dashed(X,Y,tt.map(R.x),C_x);
+      ctx.fillStyle=C_x;R.conv.forEach(([t,v])=>{ctx.beginPath();ctx.arc(X(t),Y(v),2.6,0,7);ctx.fill();});
+      ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="right";ctx.fillText("dashed: x(t)   dots: x∗h (convolution)",PR-6,PT[1]+14);ctx.textAlign="left";
+    });
+    panel(PT[2],"total  y = y_zi + y_zs  — both causes together",css("--text"),R.tot,(X,Y)=>{dashed(X,Y,R.zi,C_zi);dashed(X,Y,R.zs,C_zs);
+      ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="right";ctx.fillText("dashed: the two pieces",PR-6,PT[2]+14);ctx.textAlign="left";});
+    ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";ctx.textAlign="center";ctx.fillText("t",(L+PR)/2,H-8);
+    splane();
+    // equation of the moment
+    ctx.textAlign="left";ctx.fillStyle=css("--text");ctx.font="12px sans-serif";
+    const eq=S.order===1?`${S.RC.toFixed(2)}·y′ + y = x`:`y″ + ${(2*S.z*S.wn).toFixed(2)}·y′ + ${(S.wn*S.wn).toFixed(2)}·y = ${(S.wn*S.wn).toFixed(2)}·x`;
+    ctx.fillText("the rule:  "+eq,740,470);
+    ctx.fillText(`ICs: y(0) = ${S.y0.toFixed(1)}`+(S.order===2?`,  y′(0) = ${S.y1.toFixed(1)}`:""),740,490);
+    ctx.fillText("input: "+({none:"x = 0",step:"x = u(t)",pulse:"x = rect on [0,2)",sine:"x = sin(2t)·u(t)",exp:`x = e^{${S.s.toFixed(2)}t}·u(t)`})[S.xk],740,510);
+    ctx.fillStyle=css("--real");ctx.font="bold 12px sans-serif";
+    ctx.fillText(`max |y − (y_zi + y_zs)| = ${R.dSum.toExponential(1)}`,740,545);
+    ctx.fillStyle=css("--muted");ctx.font="11px sans-serif";
+    ctx.fillText("linearity: the two causes just add",740,561);
+    ctx.fillText(`zero-input vs its formula: ${R.dZi.toExponential(1)}`,740,585);
+    ctx.fillText(`zero-state vs x∗h: ${R.dConv.toExponential(1)}  (grid error, ~dt)`,740,601);
+  }
+  function readout(){
+    const r=R.roots; let zi;
+    if(S.order===1) zi=`${S.y0.toFixed(1)}·e^{${fmt(-1/S.RC)}t}`;
+    else if(R.kind==="over"){const l1=r[0].re,l2=r[1].re;const A=(S.y1-l2*S.y0)/(l1-l2),B=S.y0-A;zi=`${fmt(A)}·e^{${fmt(l1)}t} + ${fmt(B)}·e^{${fmt(l2)}t}`;}
+    else if(R.kind==="critical"){const l=r[0].re;zi=`(${fmt(S.y0)} + ${fmt(S.y1-l*S.y0)}·t)·e^{${fmt(l)}t}`;}
+    else{const s=r[0].re,wd=r[0].im;zi=`e^{${fmt(s)}t}(${fmt(S.y0)}·cos ${fmt(wd)}t + ${fmt((S.y1-s*S.y0)/wd)}·sin ${fmt(wd)}t)`;}
+    const res = S.xk==="exp" && S.order===1 && Math.abs(1+S.RC*S.s)<1e-6;
+    const gain = S.xk==="exp" && S.order===1 ? 1/(1+S.RC*S.s) : null;
+    const dest=S.xk==="step"?"1":S.xk==="none"?"0":S.xk==="pulse"?"0 (after the pulse)":S.xk==="sine"?"a steady sinusoid":
+      (res?"RESONANCE: input rate = the root":S.s<0?`0, along a copy of the input scaled by ${gain!==null?gain.toFixed(2):"H"}`:`∞ — the INPUT grows, the system is still stable`);
+    let expLine="";
+    if(S.xk==="exp"&&S.order===1) expLine = res
+      ? `<br><span class="ok">s = −1/RC: the input IS the mode. y_zs = t·e^{st}/RC — the repeated-root shape (Lecture 8, t·e^{−t}). No finite scale works; the response grows linearly before it decays.</span>`
+      : `<br><span class="k">y_zs = (e^{st} − e^{−t/RC}) / (1 + RC·s) = <b>${gain.toFixed(2)}</b>·(copy of the input) − <b>${gain.toFixed(2)}</b>·(mode). Same shape in, same shape out, times one number — and that number blows up as s → −1/RC = ${fmt(-1/S.RC)}.</span>`;
+    $("sres").textContent = res ? "← resonance" : "";
+    $("ro").innerHTML=`<span class="zi">y_zi(t)</span> = ${zi}<br>
+      <span class="k">shape from the roots, amplitude from the ICs</span><br>
+      <span class="zs">y_zs(t)</span> = x∗h, with h(t) = ${S.order===1?`(1/RC)·e^{−t/RC}`:`the mode(s) kicked by δ`}<br>
+      <span class="k">destination set by the input: y → ${dest}</span><br>
+      <b>total</b> starts at y(0) = ${S.y0.toFixed(1)} and heads for ${dest}.${expLine}`;
+    $("hint").textContent = S.xk==="exp"
+      ? "Try: drag s toward the root −1/RC. The output stays a copy of the input, but the scale factor grows without bound; at the root the response becomes t·e^{st} — resonance. Push s above 0: the input grows, and so does the output, though the root never moved. A growing input is not an unstable system."
+      : S.order===1
+      ? "Try: set y(0) = 1 with the step input — the total goes flat, because the start IS the destination. Then slide RC: the root moves, every curve speeds up or slows down together."
+      : "Try: drag ζ through 1 and watch the two crosses meet on the real axis then split into a complex pair. Set the input to none and give it only y′(0): a kick with no displacement.";
+  }
+  function refresh(){compute();draw();readout();}
+
+  // ---------- controls ----------
+  function syncLabels(){ $("sv").textContent=S.s.toFixed(2);$("rcv").textContent=S.RC.toFixed(2);$("zv").textContent=S.z.toFixed(2);$("wv").textContent=S.wn.toFixed(1);$("y0v").textContent=S.y0.toFixed(1);$("y1v").textContent=S.y1.toFixed(1); }
+  $("splitb").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;S.split=b.dataset.s;[...$("splitb").children].forEach(c=>{c.className=c===b?"sel":"ghost";});
+    $("shint").textContent=S.split==="cause"?"Who caused it: stored energy alone + input alone. The cut convolution can compute (x∗h = zero-state).":"What you will see: the part shaped like the modes (dies if the roots are left of the axis) + the part shaped like the input (the steady state).";refresh();});
+  $("ordb").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;S.order=+b.dataset.o;
+    [...$("ordb").children].forEach(c=>{c.className=c===b?"sel":"ghost";});
+    $("rcS").style.display=S.order===1?"":"none";$("zS").style.display=$("wS").style.display=$("y1S").style.display=S.order===2?"":"none";refresh();});
+  $("xb").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;S.xk=b.dataset.x;[...$("xb").children].forEach(c=>{c.className=c===b?"sel":"ghost";});$("sS").style.display=S.xk==="exp"?"":"none";refresh();});
+  [["rc","RC"],["z","z"],["w","wn"],["y0","y0"],["y1","y1"],["s","s"]].forEach(([id,key])=>$(id).addEventListener("input",e=>{S[key]=+e.target.value;syncLabels();refresh();}));
+  $("theme").addEventListener("click",()=>{document.body.classList.toggle("dark");$("theme").textContent=document.body.classList.contains("dark")?"☀️ Light":"🌙 Dark";draw();});
+  if(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches){document.body.classList.add("dark");$("theme").textContent="☀️ Light";}
+
+  syncLabels();refresh();
+  window.__lab={S,R:()=>R,refresh,tt,zirAnalytic,hAnalytic,solve,convXH,xfun,zsExpAnalytic,forcedFun};
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — s-plane → Waveform</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 620px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px;touch-action:none;cursor:crosshair}
+  .controls{flex:0 0 290px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 9px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:7px 10px;font-size:12.5px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:8px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.8}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+  .tag{display:inline-block;padding:1px 7px;border-radius:6px;font-weight:700;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>s-plane → Waveform</h1>
+    <p>ECE 302 · <code>x(t) = e^{σt} cos(ωt)</code> · drag the point in the s-plane — σ (left/right) sets decay vs growth, ω (up/down) sets the oscillation.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1040" height="500" aria-label="s-plane and time waveform"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="card">
+      <h2>The point s = σ + jω</h2>
+      <div class="slider"><label>σ (real) <span id="sv" class="k"></span></label><input id="sig" type="range" min="-2" max="2" step="0.05" value="-0.4"></div>
+      <div class="slider"><label>ω (imag) <span id="wv" class="k"></span></label><input id="om" type="range" min="0" max="13" step="0.1" value="6"></div>
+    </div>
+    <div class="card">
+      <h2>What you're seeing</h2>
+      <div class="readout" id="val"></div>
+    </div>
+    <div class="card">
+      <h2>Try these</h2>
+      <div class="btns">
+        <button class="ghost" data-s="-0.4" data-w="6">damped</button>
+        <button class="ghost" data-s="0" data-w="6">pure sine</button>
+        <button class="ghost" data-s="0.3" data-w="6">growing</button>
+        <button class="ghost" data-s="-0.8" data-w="0">pure decay</button>
+      </div>
+      <div class="hint">Left half-plane (σ&lt;0) = decays to zero = the stable side. We meet this again as pole locations.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const W=cv.width, H=cv.height;
+  const css=(n)=>getComputedStyle(document.body).getPropertyValue(n).trim();
+
+  const S={ sigma:-0.4, omega:6 };
+  const SIGMIN=-2.2, SIGMAX=2.2, OMMIN=-13, OMMAX=13;
+  const TMAX=6;
+
+  // left panel (s-plane) geometry
+  const LP={x0:40,y0:30,x1:470,y1:470};
+  const RP={x0:530,y0:30,x1:W-20,y1:470};
+
+  const sx = s => LP.x0 + (s-SIGMIN)/(SIGMAX-SIGMIN)*(LP.x1-LP.x0);
+  const sy = w => LP.y1 - (w-OMMIN)/(OMMAX-OMMIN)*(LP.y1-LP.y0);
+  const inv_sx = px => SIGMIN + (px-LP.x0)/(LP.x1-LP.x0)*(SIGMAX-SIGMIN);
+  const inv_sy = py => OMMIN + (LP.y1-py)/(LP.y1-LP.y0)*(OMMAX-OMMIN);
+
+  function drawSPlane(){
+    // half-plane shading
+    const midx = sx(0);
+    ctx.fillStyle=css("--real"); ctx.globalAlpha=.07;
+    ctx.fillRect(LP.x0,LP.y0, midx-LP.x0, LP.y1-LP.y0);
+    ctx.fillStyle=css("--imag"); ctx.globalAlpha=.07;
+    ctx.fillRect(midx,LP.y0, LP.x1-midx, LP.y1-LP.y0);
+    ctx.globalAlpha=1;
+    ctx.strokeStyle=css("--border"); ctx.lineWidth=1;
+    ctx.strokeRect(LP.x0,LP.y0,LP.x1-LP.x0,LP.y1-LP.y0);
+    // axes
+    ctx.strokeStyle=css("--text"); ctx.lineWidth=1.3;
+    ctx.beginPath(); ctx.moveTo(LP.x0,sy(0)); ctx.lineTo(LP.x1,sy(0)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx(0),LP.y0); ctx.lineTo(sx(0),LP.y1); ctx.stroke();
+    ctx.fillStyle=css("--muted"); ctx.font="12px sans-serif";
+    ctx.fillText("σ  (Real)", LP.x1-64, sy(0)-6);
+    ctx.fillText("jω (Imag)", sx(0)+6, LP.y0+14);
+    ctx.fillStyle=css("--real"); ctx.font="bold 12px sans-serif";
+    ctx.fillText("decay ◄ stable", LP.x0+8, LP.y1-8);
+    ctx.fillStyle=css("--imag");
+    ctx.fillText("► growth", midx+8, LP.y1-8);
+    // the point + conjugate
+    const px=sx(S.sigma), py=sy(S.omega), pyc=sy(-S.omega);
+    ctx.strokeStyle=css("--muted"); ctx.setLineDash([4,4]); ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(px,sy(0)); ctx.lineTo(px,py); ctx.stroke(); ctx.setLineDash([]);
+    // conjugate (faint)
+    ctx.fillStyle=css("--muted");
+    ctx.beginPath(); ctx.arc(px,pyc,5,0,7); ctx.fill();
+    // main point
+    ctx.fillStyle=css("--accent");
+    ctx.beginPath(); ctx.arc(px,py,7,0,7); ctx.fill();
+    ctx.fillStyle=css("--text"); ctx.font="bold 13px sans-serif";
+    ctx.fillText("s", px+9, py-8);
+    ctx.fillText("s*", px+9, pyc+16);
+  }
+
+  function drawWave(){
+    ctx.strokeStyle=css("--border"); ctx.lineWidth=1;
+    ctx.strokeRect(RP.x0,RP.y0,RP.x1-RP.x0,RP.y1-RP.y0);
+    const env = Math.exp(Math.max(0,S.sigma)*TMAX);
+    const yMax = Math.min(Math.max(1.05, env), 8);
+    const wx = t => RP.x0 + t/TMAX*(RP.x1-RP.x0);
+    const wy = v => (RP.y0+RP.y1)/2 - v/yMax*((RP.y1-RP.y0)/2 - 6);
+    // zero line
+    ctx.strokeStyle=css("--text"); ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(RP.x0,wy(0)); ctx.lineTo(RP.x1,wy(0)); ctx.stroke();
+    ctx.fillStyle=css("--muted"); ctx.font="12px sans-serif";
+    ctx.fillText("t →", RP.x1-28, wy(0)-6);
+    ctx.fillText("x(t) = e^{σt} cos ωt", RP.x0+8, RP.y0+16);
+    // envelope ± e^{σt}
+    ctx.strokeStyle=css("--system"); ctx.setLineDash([5,4]); ctx.lineWidth=1.6;
+    for(const sgn of [1,-1]){
+      ctx.beginPath();
+      for(let i=0;i<=600;i++){ const t=TMAX*i/600; const X=wx(t), Y=wy(sgn*Math.exp(S.sigma*t)); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y); }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    // waveform
+    ctx.strokeStyle=css("--signal"); ctx.lineWidth=2.6; ctx.beginPath();
+    for(let i=0;i<=1600;i++){ const t=TMAX*i/1600; const v=Math.exp(S.sigma*t)*Math.cos(S.omega*t); const X=wx(t), Y=wy(v); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y); }
+    ctx.stroke();
+  }
+
+  function classify(){
+    let dcy, osc;
+    if(Math.abs(S.sigma)<1e-6) dcy="constant amplitude (σ=0)";
+    else if(S.sigma<0) dcy="<span class='tag' style='background:var(--real);color:#fff'>decaying</span> (σ&lt;0)";
+    else dcy="<span class='tag' style='background:var(--imag);color:#fff'>growing</span> (σ&gt;0)";
+    osc = Math.abs(S.omega)<1e-6 ? "no oscillation — a pure exponential" : ("oscillating at ω="+S.omega.toFixed(1)+" rad/s");
+    const tau = Math.abs(S.sigma)<1e-6 ? "∞" : (1/Math.abs(S.sigma)).toFixed(2);
+    document.getElementById("val").innerHTML =
+      `<div><span class='k'>s =</span> ${S.sigma.toFixed(2)} ${S.omega>=0?"+":"−"} j${Math.abs(S.omega).toFixed(1)}</div>`+
+      `<div>${dcy}</div>`+
+      `<div>${osc}</div>`+
+      `<div><span class='k'>time constant τ = 1/|σ| =</span> ${tau}${tau==="∞"?"":" s"}</div>`;
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+    drawSPlane();
+    drawWave();
+    classify();
+  }
+
+  // ---- drag on s-plane ----
+  let dragging=false;
+  function setFromPixel(px,py){
+    let s=inv_sx(px), w=inv_sy(py);
+    s=Math.max(SIGMIN,Math.min(SIGMAX,s));
+    w=Math.max(OMMIN,Math.min(OMMAX,w));
+    S.sigma=s; S.omega=w;
+    syncSliders(); draw();
+  }
+  function evtXY(e){
+    const r=cv.getBoundingClientRect();
+    const cx=(e.touches?e.touches[0].clientX:e.clientX)-r.left;
+    const cy=(e.touches?e.touches[0].clientY:e.clientY)-r.top;
+    return [cx*W/r.width, cy*H/r.height];
+  }
+  cv.addEventListener("pointerdown",e=>{ const [x,y]=evtXY(e); if(x<LP.x1+30){ dragging=true; setFromPixel(x,y);} });
+  cv.addEventListener("pointermove",e=>{ if(dragging){ const [x,y]=evtXY(e); setFromPixel(x,y);} });
+  window.addEventListener("pointerup",()=>dragging=false);
+
+  // ---- sliders ----
+  const sig=document.getElementById("sig"), om=document.getElementById("om");
+  function syncSliders(){
+    sig.value=S.sigma; om.value=Math.abs(S.omega);
+    document.getElementById("sv").textContent="= "+S.sigma.toFixed(2);
+    document.getElementById("wv").textContent="= "+Math.abs(S.omega).toFixed(1);
+  }
+  sig.addEventListener("input",e=>{ S.sigma=+e.target.value; syncSliders(); draw(); });
+  om.addEventListener("input",e=>{ S.omega=+e.target.value; syncSliders(); draw(); });
+  document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{ S.sigma=+b.dataset.s; S.omega=+b.dataset.w; syncSliders(); draw(); });
+
+  document.getElementById("theme").onclick=function(){
+    document.body.classList.toggle("dark");
+    this.textContent=document.body.classList.contains("dark")?"☀ Light":"🌙 Dark";
+    draw();
+  };
+
+  syncSliders(); draw();
+})();
+</script>
+</body>
+</html>

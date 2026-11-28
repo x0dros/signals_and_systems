@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — The Impulse as a Limit</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 560px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 290px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 9px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:7px 10px;font-size:12.5px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:8px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.9}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>The Impulse as a Limit</h1>
+    <p>ECE 302 · squeeze a unit-area bump narrower and narrower · the height blows up, the <b>area stays 1</b>, and its running integral becomes the step.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="700" aria-label="Bump and its running integral"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="card">
+      <h2>Bump shape (all unit area)</h2>
+      <div class="btns" id="shapes">
+        <button class="sel" data-sh="rect">Rectangle</button>
+        <button class="ghost" data-sh="tri">Triangle</button>
+        <button class="ghost" data-sh="gauss">Gaussian</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Width  ε</h2>
+      <input class="slider" id="eps" type="range" min="0.05" max="2" step="0.01" value="1.2">
+      <div class="hint">Slide left to squeeze the bump toward <code>δ(t)</code>.</div>
+    </div>
+    <div class="card">
+      <h2>Numbers</h2>
+      <div class="readout" id="val"></div>
+    </div>
+    <div class="card">
+      <h2>Show</h2>
+      <label class="hint" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="showI" checked> running integral <code>∫₋∞ᵗ p → u(t)</code></label>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const W=cv.width, H=cv.height;
+  const css=(n)=>getComputedStyle(document.body).getPropertyValue(n).trim();
+  const TMIN=-3, TMAX=3, N=1600;
+
+  const S={ shape:"rect", eps:1.2, showI:true };
+
+  function p(t,eps){
+    if(S.shape==="rect"){ return (Math.abs(t)<=eps/2) ? 1/eps : 0; }
+    if(S.shape==="tri"){ return (Math.abs(t)<=eps) ? (1/eps)*(1-Math.abs(t)/eps) : 0; }
+    // gaussian, sigma = eps
+    const s=eps; return 1/(s*Math.sqrt(2*Math.PI))*Math.exp(-t*t/(2*s*s));
+  }
+
+  function trueArea(){
+    // report the true total area (rect/tri are exact by construction; gauss integrated over a wide domain)
+    if(S.shape==="rect" || S.shape==="tri") return 1;
+    const A=-12,B=12,M=6000,dt=(B-A)/M; let a=0,prev=p(A,S.eps);
+    for(let i=1;i<=M;i++){ const t=A+dt*i,v=p(t,S.eps); a+=0.5*(v+prev)*dt; prev=v; }
+    return a;
+  }
+
+  function samples(){
+    const xs=new Array(N+1), ys=new Array(N+1), cum=new Array(N+1);
+    const dt=(TMAX-TMIN)/N; let acc=0;
+    for(let i=0;i<=N;i++){ const t=TMIN+dt*i; xs[i]=t; ys[i]=p(t,S.eps); }
+    cum[0]=0;
+    for(let i=1;i<=N;i++){ acc += 0.5*(ys[i]+ys[i-1])*dt; cum[i]=acc; }
+    return {xs,ys,cum,area:acc,peak:p(0,S.eps)};
+  }
+
+  function panel(y0,y1,vmax,label,color,xs,vals,fill){
+    const padL=52, x0=padL, x1=W-18;
+    const mx=t=>x0+(t-TMIN)/(TMAX-TMIN)*(x1-x0);
+    const my=v=>y1-(v/vmax)*(y1-y0-8)-4;
+    ctx.strokeStyle=css("--border"); ctx.lineWidth=1; ctx.strokeRect(x0,y0,x1-x0,y1-y0);
+    // grid x
+    ctx.fillStyle=css("--muted"); ctx.font="12px sans-serif";
+    for(let t=TMIN;t<=TMAX;t++){ const X=mx(t); ctx.strokeStyle=css("--border"); ctx.globalAlpha=.5;
+      ctx.beginPath(); ctx.moveTo(X,y0); ctx.lineTo(X,y1); ctx.stroke(); ctx.globalAlpha=1;
+      ctx.fillText(t,X-3,y1+14); }
+    // zero + t=0
+    ctx.strokeStyle=css("--text"); ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(x0,my(0)); ctx.lineTo(x1,my(0)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(mx(0),y0); ctx.lineTo(mx(0),y1); ctx.stroke();
+    // horizontal reference for v=1
+    if(vmax>=1){ ctx.strokeStyle=css("--muted"); ctx.setLineDash([4,4]); ctx.lineWidth=1;
+      ctx.beginPath(); ctx.moveTo(x0,my(1)); ctx.lineTo(x1,my(1)); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle=css("--muted"); ctx.fillText("1", x0-14, my(1)+4); }
+    // fill
+    if(fill){ ctx.fillStyle=color; ctx.globalAlpha=.12; ctx.beginPath(); ctx.moveTo(mx(xs[0]),my(0));
+      for(let i=0;i<=N;i++) ctx.lineTo(mx(xs[i]),my(Math.min(vals[i],vmax*1.4)));
+      ctx.lineTo(mx(xs[N]),my(0)); ctx.closePath(); ctx.fill(); ctx.globalAlpha=1; }
+    // curve (clipped to panel)
+    ctx.strokeStyle=color; ctx.lineWidth=2.6; ctx.beginPath();
+    let started=false;
+    for(let i=0;i<=N;i++){ const v=vals[i]; const X=mx(xs[i]); const Yv=Math.min(v,vmax*1.4); const Y=my(Yv);
+      if(!started){ctx.moveTo(X,Y);started=true;} else ctx.lineTo(X,Y); }
+    ctx.stroke();
+    ctx.fillStyle=css("--accent"); ctx.font="bold 13px sans-serif"; ctx.fillText(label,x0+6,y0+16);
+    return {mx,my,vmax};
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+    const s=samples();
+    const topVmax = Math.min(Math.max(1.2, s.peak*1.1), 6);
+    if(S.showI){
+      const pt=panel(30,340,topVmax,"p_ε(t)   (unit-area bump)",css("--signal"),s.xs,s.ys,true);
+      // arrow if peak off-scale
+      if(s.peak>topVmax*1.4){ const X=pt.mx(0); ctx.fillStyle=css("--imag"); ctx.font="bold 12px sans-serif";
+        ctx.fillText("↑ peak "+s.peak.toFixed(1),X+6,pt.my(topVmax*1.3)); }
+      panel(370,680,1.25,"∫₋∞ᵗ p_ε   →   u(t)",css("--real"),s.xs,s.cum,false);
+    } else {
+      const pt=panel(40,660,topVmax,"p_ε(t)   (unit-area bump)",css("--signal"),s.xs,s.ys,true);
+      if(s.peak>topVmax*1.4){ const X=pt.mx(0); ctx.fillStyle=css("--imag"); ctx.font="bold 12px sans-serif";
+        ctx.fillText("↑ peak "+s.peak.toFixed(1),X+6,pt.my(topVmax*1.3)); }
+    }
+    document.getElementById("val").innerHTML =
+      `<div><span class='k'>width ε =</span> ${S.eps.toFixed(2)}</div>`+
+      `<div><span class='k'>peak height =</span> ${s.peak.toFixed(2)}</div>`+
+      `<div><span class='k'>area =</span> <b>${trueArea().toFixed(3)}</b> <span class='k'>(stays 1)</span></div>`;
+  }
+
+  // wiring
+  document.querySelectorAll("[data-sh]").forEach(b=>b.onclick=()=>{
+    S.shape=b.dataset.sh;
+    document.querySelectorAll("[data-sh]").forEach(x=>{x.className="ghost";});
+    b.className="sel"; draw();
+  });
+  document.getElementById("eps").addEventListener("input",e=>{ S.eps=+e.target.value; draw(); });
+  document.getElementById("showI").addEventListener("change",e=>{ S.showI=e.target.checked; draw(); });
+  document.getElementById("theme").onclick=function(){
+    document.body.classList.toggle("dark");
+    this.textContent=document.body.classList.contains("dark")?"☀ Light":"🌙 Dark"; draw();
+  };
+  draw();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — System Property Tester</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 560px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 300px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 9px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:8px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.7}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+  .verdict{font-weight:700;font-size:15px;margin-top:4px}
+  table{width:100%;font-size:12.5px;border-collapse:collapse}
+  td{padding:2px 4px}
+  td.p{text-align:right;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>System Property Tester</h1>
+    <p>ECE 302 · pick a system, then watch the <b>linearity</b> and <b>time-invariance</b> tests: if the two curves overlap, the property holds.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="560" aria-label="System property test"></canvas>
+    <div class="hint" id="hint"></div>
+  </div>
+
+  <div class="controls">
+    <div class="card">
+      <h2>System  y = T{x}</h2>
+      <div class="btns" id="sys"></div>
+    </div>
+    <div class="card">
+      <h2>Test</h2>
+      <div class="btns">
+        <button id="mLin" class="sel">Linearity</button>
+        <button id="mTI" class="ghost">Time-invariance</button>
+      </div>
+    </div>
+    <div class="card" id="linCard">
+      <h2>Superposition  a·x₁ + b·x₂</h2>
+      <div class="slider"><label>a <span id="av" class="k"></span></label><input id="a" type="range" min="-2" max="2" step="0.1" value="1"></div>
+      <div class="slider"><label>b <span id="bv" class="k"></span></label><input id="b" type="range" min="-2" max="2" step="0.1" value="1"></div>
+      <div class="hint">Solid = T{a·x₁+b·x₂}. Dashed = a·T{x₁}+b·T{x₂}.</div>
+    </div>
+    <div class="card" id="tiCard" style="display:none">
+      <h2>Shift  t₀</h2>
+      <input class="slider" id="t0" type="range" min="0" max="3" step="0.1" value="1.2">
+      <div class="hint">Solid = T{x(t−t₀)}. Dashed = y(t−t₀).</div>
+    </div>
+    <div class="card">
+      <h2>Verdict</h2>
+      <div class="verdict" id="verdict"></div>
+    </div>
+    <div class="card">
+      <h2>All six properties</h2>
+      <table id="props"></table>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const W=cv.width, H=cv.height;
+  const css=(n)=>getComputedStyle(document.body).getPropertyValue(n).trim();
+  const TMIN=-1, TMAX=6, N=560;
+  const grid=Array.from({length:N+1},(_,i)=>TMIN+(TMAX-TMIN)*i/N);
+  const dt=(TMAX-TMIN)/N;
+
+  // base signals (functions of t; zero outside support)
+  const rc=(t,a,b)=> (t>=a && t<=b) ? 0.5*(1-Math.cos(Math.PI*(t-a)/((b-a)/2))) : 0; // bump on [a,b], peak mid
+  const x1=(t)=> (t>=0 && t<=2) ? 0.5*(1-Math.cos(Math.PI*t)) : 0;         // peak 1 at t=1
+  const x2=(t)=> (t>=1.5 && t<=3.5) ? 0.8*0.5*(1-Math.cos(Math.PI*(t-1.5))) : 0; // peak 0.8 at t=2.5
+
+  // systems: given a signal function s, return an ARRAY on the grid
+  function integ(s){ let acc=0, out=new Array(N+1); let prev=s(grid[0]); out[0]=0;
+    for(let i=1;i<=N;i++){ const v=s(grid[i]); acc+=0.5*(v+prev)*dt; prev=v; out[i]=acc; } return out; }
+  const SYS={
+    gain:  {name:"2·x(t)",        f:s=>grid.map(t=>2*s(t)),           p:[1,1,1,1,1,1]},
+    sq:    {name:"x²(t)",         f:s=>grid.map(t=>s(t)*s(t)),        p:[0,1,1,1,1,0]},
+    delay: {name:"x(t−1)",        f:s=>grid.map(t=>s(t-1)),           p:[1,1,1,0,1,1]},
+    adv:   {name:"x(t+1)",        f:s=>grid.map(t=>s(t+1)),           p:[1,1,0,0,1,1]},
+    scale: {name:"x(2t)",         f:s=>grid.map(t=>s(2*t)),           p:[1,0,0,0,1,1]},
+    integ: {name:"∫x  (integr.)", f:s=>integ(s),                      p:[1,1,1,0,0,1]},
+    tx:    {name:"t·x(t)",        f:s=>grid.map(t=>t*s(t)),           p:[1,0,1,1,0,1]},
+    cosx:  {name:"cos(x(t))",     f:s=>grid.map(t=>Math.cos(s(t))),   p:[0,1,1,1,1,0]},
+    aff:   {name:"x(t)+1",        f:s=>grid.map(t=>s(t)+1),           p:[0,1,1,1,1,1]}
+  };
+  const PROPNAMES=["Linear","Time-inv","Causal","Memoryless","Stable","Invertible"];
+  const S={sys:"gain", mode:"lin", a:1, b:1, t0:1.2};
+
+  function interp(arr,t){ // linear interpolation of a grid array at time t
+    if(t<=TMIN) return arr[0]; if(t>=TMAX) return arr[N];
+    const x=(t-TMIN)/dt, i=Math.floor(x), f=x-i; return arr[i]*(1-f)+arr[i+1]*f; }
+
+  function curves(){
+    const T=SYS[S.sys].f;
+    if(S.mode==="lin"){
+      const comb=(t)=>S.a*x1(t)+S.b*x2(t);
+      const LHS=T(comb);
+      const A=T(x1), B=T(x2);
+      const RHS=grid.map((_,i)=>S.a*A[i]+S.b*B[i]);
+      return {LHS,RHS,lab1:"T{a·x₁+b·x₂}",lab2:"a·T{x₁}+b·T{x₂}"};
+    } else {
+      const y=T(x1);
+      const shifted=(t)=>x1(t-S.t0);
+      const LHS=T(shifted);
+      const RHS=grid.map((_,i)=>interp(y,grid[i]-S.t0));
+      return {LHS,RHS,lab1:"T{x(t−t₀)}",lab2:"y(t−t₀)"};
+    }
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+    const {LHS,RHS,lab1,lab2}=curves();
+    // y-range
+    let vmax=0.5,vmin=-0.5;
+    for(let i=0;i<=N;i++){ vmax=Math.max(vmax,LHS[i],RHS[i]); vmin=Math.min(vmin,LHS[i],RHS[i]); }
+    vmax+=0.3; vmin-=0.3;
+    const x0=54,x1p=W-16,y0=24,y1=H-40;
+    const mx=t=>x0+(t-TMIN)/(TMAX-TMIN)*(x1p-x0);
+    const my=v=>y1-(v-vmin)/(vmax-vmin)*(y1-y0);
+    // axes
+    ctx.strokeStyle=css("--border"); ctx.lineWidth=1; ctx.strokeRect(x0,y0,x1p-x0,y1-y0);
+    ctx.fillStyle=css("--muted"); ctx.font="12px sans-serif";
+    for(let t=TMIN;t<=TMAX;t++){ const X=mx(t); ctx.globalAlpha=.5; ctx.beginPath();ctx.moveTo(X,y0);ctx.lineTo(X,y1);ctx.stroke();ctx.globalAlpha=1; ctx.fillText(t,X-3,y1+14); }
+    ctx.strokeStyle=css("--text"); ctx.lineWidth=1.1; const yz=my(0);
+    ctx.beginPath();ctx.moveTo(x0,yz);ctx.lineTo(x1p,yz);ctx.stroke();
+    // curves
+    function plot(arr,color,dash){ ctx.strokeStyle=color; ctx.lineWidth=2.6; ctx.setLineDash(dash?[7,5]:[]); ctx.beginPath();
+      for(let i=0;i<=N;i++){ const X=mx(grid[i]),Y=my(arr[i]); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y);} ctx.stroke(); ctx.setLineDash([]); }
+    plot(RHS,css("--imag"),true);
+    plot(LHS,css("--signal"),false);
+    // legend
+    ctx.font="13px sans-serif";
+    ctx.fillStyle=css("--signal"); ctx.fillText("— "+lab1, x0+8, y0+16);
+    ctx.fillStyle=css("--imag");   ctx.fillText("-- "+lab2, x0+8, y0+34);
+
+    // verdict: do the curves match?
+    let md=0,scale=1e-9; for(let i=0;i<=N;i++){ md=Math.max(md,Math.abs(LHS[i]-RHS[i])); scale=Math.max(scale,Math.abs(LHS[i])); }
+    const match = md < 1e-6*Math.max(scale,1);
+    const prop = S.mode==="lin" ? "LINEAR" : "TIME-INVARIANT";
+    const vEl=document.getElementById("verdict");
+    if(match){ vEl.innerHTML=`<span style="color:var(--real)">curves overlap → ${prop} ✓</span>`; }
+    else { vEl.innerHTML=`<span style="color:var(--imag)">curves differ → NOT ${prop} ✗</span> <span class="k">(max gap ${md.toFixed(2)})</span>`; }
+    document.getElementById("hint").textContent = S.mode==="lin"
+      ? "Linearity test: process the combined input vs. combine the processed inputs. Overlap ⇒ superposition holds."
+      : "Time-invariance test: process the delayed input vs. delay the processed input. Overlap ⇒ shifting commutes.";
+
+    // property table
+    const p=SYS[S.sys].p;
+    document.getElementById("props").innerHTML = PROPNAMES.map((nm,i)=>
+      `<tr><td class="p">${nm}</td><td>${p[i]?'<span style="color:var(--real)">✓</span>':'<span style="color:var(--imag)">✗</span>'}</td></tr>`).join("");
+  }
+
+  // system buttons
+  const sysDiv=document.getElementById("sys");
+  Object.keys(SYS).forEach((k,i)=>{ const b=document.createElement("button");
+    b.textContent=SYS[k].name; b.className=i===0?"sel":"ghost"; b.dataset.k=k;
+    b.onclick=()=>{ S.sys=k; sysDiv.querySelectorAll("button").forEach(x=>x.className="ghost"); b.className="sel"; draw(); };
+    sysDiv.appendChild(b); });
+
+  // mode toggle
+  const mLin=document.getElementById("mLin"), mTI=document.getElementById("mTI");
+  function setMode(m){ S.mode=m; mLin.className=m==="lin"?"sel":"ghost"; mTI.className=m==="ti"?"sel":"ghost";
+    document.getElementById("linCard").style.display=m==="lin"?"block":"none";
+    document.getElementById("tiCard").style.display=m==="ti"?"block":"none"; draw(); }
+  mLin.onclick=()=>setMode("lin"); mTI.onclick=()=>setMode("ti");
+
+  // sliders
+  const a=document.getElementById("a"), b=document.getElementById("b"), t0=document.getElementById("t0");
+  function sync(){ document.getElementById("av").textContent="= "+S.a.toFixed(1); document.getElementById("bv").textContent="= "+S.b.toFixed(1); }
+  a.addEventListener("input",e=>{S.a=+e.target.value;sync();draw();});
+  b.addEventListener("input",e=>{S.b=+e.target.value;sync();draw();});
+  t0.addEventListener("input",e=>{S.t0=+e.target.value;draw();});
+
+  document.getElementById("theme").onclick=function(){ document.body.classList.toggle("dark");
+    this.textContent=document.body.classList.contains("dark")?"☀ Light":"🌙 Dark"; draw(); };
+
+  sync(); draw();
+})();
+</script>
+</body>
+</html>

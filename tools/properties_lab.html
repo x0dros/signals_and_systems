@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Convolution Properties Lab</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 560px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 310px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 9px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:8px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.7}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+  .ok{color:var(--real);font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Convolution Properties Lab</h1>
+    <p>ECE 302 · each property is a claim that two different computations give the <b>same curve</b>. Pick signals, pick a property, and watch the solid and dashed curves land on each other.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="660" aria-label="Properties lab"></canvas>
+    <div class="hint" id="hint"></div>
+  </div>
+  <div class="controls">
+    <div class="card">
+      <h2>Property</h2>
+      <div class="btns" id="modes">
+        <button data-m="series" class="sel">Series = one system</button>
+        <button data-m="parallel" class="ghost">Parallel = one system</button>
+        <button data-m="shift" class="ghost">Shift</button>
+        <button data-m="deriv" class="ghost">Derivative trick</button>
+      </div>
+      <div class="hint" id="mhint"></div>
+    </div>
+    <div class="card"><h2>Input x(t)</h2><div class="btns" id="xb"></div></div>
+    <div class="card"><h2>System h₁(t)</h2><div class="btns" id="h1b"></div></div>
+    <div class="card" id="h2card"><h2>System h₂(t)</h2><div class="btns" id="h2b"></div></div>
+    <div class="card" id="t0card" style="display:none">
+      <h2>Delay t₀</h2>
+      <div class="slider"><label>t₀ <span id="t0v" class="k"></span></label><input id="t0" type="range" min="0" max="3" step="0.1" value="1.5"></div>
+    </div>
+    <div class="card"><h2>Readout</h2><div class="readout" id="ro"></div></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const T0=-1, T1=10, DT=0.01, NT=Math.round((T1-T0)/DT)+1;
+  const t=new Float64Array(NT); for(let i=0;i<NT;i++) t[i]=T0+i*DT;
+  const idx=(v)=>Math.round((v-T0)/DT);
+  const u=(s)=>s>=0?1:0;
+  const SPIKE=10;
+
+  const XS={
+    box:  {name:"rect[0,2]",  f:s=>(s>=0&&s<2)?1:0},
+    box13:{name:"rect[1,3]",  f:s=>(s>=1&&s<3)?1:0},
+    two:  {name:"two boxes",  f:s=>((s>=0&&s<1)||(s>=2&&s<3))?1:0},
+    bump: {name:"smooth bump",f:s=>(s>=0&&s<=3)?Math.sin(Math.PI*s/3):0},
+    stair:{name:"staircase",  f:s=>(s>=0&&s<1)?0.5:((s>=1&&s<2)?1:((s>=2&&s<3)?0.25:0))},
+  };
+  const HS={
+    exp:  {name:"e^(−t)u(t)",     f:s=>u(s)*Math.exp(-s)},
+    exp2: {name:"2e^(−2t)u(t)",   f:s=>u(s)*2*Math.exp(-2*s)},
+    avg:  {name:"rect[0,1]",      f:s=>(s>=0&&s<1)?1:0},
+    ramp: {name:"ramp on [0,1]",  f:s=>(s>=0&&s<1)?s:0},
+    delay:{name:"δ(t−1)",         f:null, imp:[{t:1,w:1}]},
+  };
+  const sample=(f)=>{ const a=new Float64Array(NT); if(!f) return a; for(let i=0;i<NT;i++) a[i]=f(t[i]); return a; };
+  function conv(x,h){ // general grid convolution with offset fix; both on grid t
+    const y=new Float64Array(NT), i0=idx(0);
+    for(let i=0;i<NT;i++){ let s=0; const kmin=Math.max(0,i-(NT-1)+i0), kmax=Math.min(NT-1,i+i0); for(let k=kmin;k<=kmax;k++){ const j=i-k+i0; s+=x[k]*h[j]; } y[i]=s*DT; }
+    return y;
+  }
+  const shiftArr=(a,s)=>{ const o=new Float64Array(NT), k=Math.round(s/DT); for(let i=0;i<NT;i++){ const j=i-k; o[i]=(j>=0&&j<NT)?a[j]:0; } return o; };
+  // apply a system that may contain impulses: y = x*hc + sum w_i x(t - t_i)
+  function apply(x,H){ let y=H.f?conv(x,sample(H.f)):new Float64Array(NT); if(H.imp) for(const im of H.imp){ const sh=shiftArr(x,im.t); for(let i=0;i<NT;i++) y[i]+=im.w*sh[i]; } return y; }
+  // numerical derivative on the grid (jumps become spikes of height jump/DT = numerical impulses)
+  function deriv(a){ const d=new Float64Array(NT); for(let i=1;i<NT;i++) d[i]=(a[i]-a[i-1])/DT; return d; }
+  function cumint(a){ const c=new Float64Array(NT); let s=0; for(let i=0;i<NT;i++){ s+=a[i]*DT; c[i]=s; } return c; }
+  const maxdiff=(a,b)=>{ let m=0; for(let i=0;i<NT;i++) m=Math.max(m,Math.abs(a[i]-b[i])); return m; };
+  const maxabs=(a)=>{ let m=0; for(let i=0;i<NT;i++) m=Math.max(m,Math.abs(a[i])); return m; };
+
+  let mode="series", xk="box", h1k="exp", h2k="avg", t0=1.5;
+
+  function compute(){
+    const x=sample(XS[xk].f), H1=HS[h1k], H2=HS[h2k];
+    if(mode==="series"){
+      const lhs=apply(apply(x,H1),H2);                       // (x*h1)*h2
+      const h12=apply(H1.f?sample(H1.f):(()=>{const a=new Float64Array(NT); return a;})(),H2); // h1*h2 (continuous part)
+      let h12full=h12; if(H1.imp) for(const im of H1.imp){ const sh=shiftArr(H2.f?sample(H2.f):new Float64Array(NT),im.t); for(let i=0;i<NT;i++) h12full[i]+=im.w*sh[i]; }
+      const rhs=conv(x,h12full);                               // x*(h1*h2)
+      return {panels:[{title:"input x(t)",curves:[{a:x,c:"--signal"}]},
+                      {title:"the single equivalent system  h = h₁ * h₂",curves:[{a:h12full,c:"--system"}]},
+                      {title:"(x * h₁) * h₂  (solid)   vs   x * (h₁ * h₂)  (dashed)",curves:[{a:lhs,c:"--accent",lw:3},{a:rhs,c:"--text",d:[6,4]}]}],
+              diff:maxdiff(lhs,rhs), scale:maxabs(lhs), claim:"associativity: two systems in a row are ONE system with h = h₁*h₂"};
+    }
+    if(mode==="parallel"){
+      const lhs=apply(x,H1); const r2=apply(x,H2); for(let i=0;i<NT;i++) lhs[i]+=r2[i];   // x*h1 + x*h2
+      const hs=new Float64Array(NT); if(H1.f){const a=sample(H1.f); for(let i=0;i<NT;i++) hs[i]+=a[i];} if(H2.f){const a=sample(H2.f); for(let i=0;i<NT;i++) hs[i]+=a[i];}
+      const imps=[...(H1.imp||[]),...(H2.imp||[])];
+      const rhs=apply(x,{f:null,imp:imps}); const c=conv(x,hs); for(let i=0;i<NT;i++) rhs[i]+=c[i];      // x*(h1+h2)
+      return {panels:[{title:"input x(t)",curves:[{a:x,c:"--signal"}]},
+                      {title:"the single equivalent system  h = h₁ + h₂",curves:[{a:hs,c:"--system"}],imps},
+                      {title:"x*h₁ + x*h₂  (solid)   vs   x*(h₁ + h₂)  (dashed)",curves:[{a:lhs,c:"--accent",lw:3},{a:rhs,c:"--text",d:[6,4]}]}],
+              diff:maxdiff(lhs,rhs), scale:maxabs(lhs), claim:"distributivity: two systems side by side, outputs added, are ONE system with h = h₁+h₂"};
+    }
+    if(mode==="shift"){
+      const y=apply(x,H1); const xs=shiftArr(x,t0); const lhs=apply(xs,H1); const rhs=shiftArr(y,t0);
+      return {panels:[{title:`input x(t) (faint) and delayed input x(t−t₀), t₀=${t0.toFixed(1)}`,curves:[{a:x,c:"--muted",d:[4,4]},{a:xs,c:"--signal"}]},
+                      {title:"y = x*h₁ (the undelayed output)",curves:[{a:y,c:"--real"}]},
+                      {title:"x(t−t₀)*h₁  (solid)   vs   y(t−t₀)  (dashed)",curves:[{a:lhs,c:"--accent",lw:3},{a:rhs,c:"--text",d:[6,4]}]}],
+              diff:maxdiff(lhs,rhs), scale:maxabs(lhs), claim:"shift property (= time-invariance): delay the input by t₀ and the output is delayed by t₀"};
+    }
+    // derivative trick
+    const xd=deriv(x); const step2=apply(xd,H1); const lhs=cumint(step2); const rhs=apply(x,H1);
+    return {panels:[{title:"step 1 — differentiate x:  x′(t)   (jumps become impulses, drawn as arrows)",curves:[{a:xd,c:"--signal"}],spikes:true},
+                    {title:"step 2 — convolve x′ with h₁:  impulses just shift & scale h₁",curves:[{a:step2,c:"--system"}],spikes:true},
+                    {title:"step 3 — integrate:  ∫(x′*h₁)  (solid)   vs   direct x*h₁  (dashed)",curves:[{a:lhs,c:"--accent",lw:3},{a:rhs,c:"--text",d:[6,4]}]}],
+            diff:maxdiff(lhs,rhs), scale:maxabs(lhs), claim:"derivative property: (x*h)′ = x′*h, so x*h = ∫(x′*h)"};
+  }
+
+  // ---------- drawing ----------
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const css=(v)=>getComputedStyle(document.body).getPropertyValue(v).trim();
+  function split(arr){ const cont=new Float64Array(NT), sp=[]; for(let i=0;i<NT;i++){ if(Math.abs(arr[i])>SPIKE) sp.push({t:t[i],w:arr[i]*DT}); else cont[i]=arr[i]; } return {cont,sp}; }
+  function panel(reg,ylim,title){
+    const {x,y,w,h}=reg; ctx.strokeStyle=css("--border"); ctx.lineWidth=1; ctx.strokeRect(x,y,w,h);
+    ctx.fillStyle=css("--text"); ctx.font="bold 13px system-ui,sans-serif"; ctx.textAlign="left"; ctx.textBaseline="alphabetic"; ctx.fillText(title,x+8,y+17);
+    const X=(tt)=>x+(tt-T0)/(T1-T0)*w, Y=(v)=>y+h-(v-ylim[0])/(ylim[1]-ylim[0])*h;
+    ctx.strokeStyle=css("--muted"); ctx.beginPath(); ctx.moveTo(x,Y(0)); ctx.lineTo(x+w,Y(0)); ctx.stroke();
+    ctx.fillStyle=css("--muted"); ctx.font="11px system-ui,sans-serif"; ctx.textAlign="center"; ctx.textBaseline="top";
+    for(let tt=0;tt<=T1;tt+=1){ ctx.beginPath(); ctx.moveTo(X(tt),Y(0)-3); ctx.lineTo(X(tt),Y(0)+3); ctx.stroke(); ctx.fillText(tt,X(tt),y+h-14); }
+    return {X,Y};
+  }
+  function curve(m,arr,color,lw,dash){ ctx.strokeStyle=color; ctx.lineWidth=lw||2.2; ctx.setLineDash(dash||[]); ctx.beginPath(); let st=false; for(let i=0;i<NT;i++){ const px=m.X(t[i]),py=m.Y(arr[i]); if(!st){ctx.moveTo(px,py);st=true;} else ctx.lineTo(px,py);} ctx.stroke(); ctx.setLineDash([]); }
+  function arrow(m,tt,w,color){ const x=m.X(tt),y0=m.Y(0),y1=m.Y(w); ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=2.4; ctx.beginPath(); ctx.moveTo(x,y0); ctx.lineTo(x,y1); ctx.stroke(); const s=Math.sign(w)||1, hs=Math.min(7,Math.abs(y1-y0)*0.6); ctx.beginPath(); ctx.moveTo(x,y1); ctx.lineTo(x-4,y1+s*hs); ctx.lineTo(x+4,y1+s*hs); ctx.closePath(); ctx.fill(); }
+
+  function draw(){
+    ctx.fillStyle=css("--bg"); ctx.fillRect(0,0,cv.width,cv.height);
+    const R=compute(); const pad=12, H=(cv.height-4*pad)/3;
+    R.panels.forEach((P,k)=>{
+      const reg={x:pad,y:pad+k*(H+pad),w:cv.width-2*pad,h:H};
+      let lim=0.2; const parts=P.curves.map(c=>P.spikes?split(c.a):{cont:c.a,sp:[]});
+      parts.forEach(p=>{ lim=Math.max(lim,maxabs(p.cont)); p.sp.forEach(s=>lim=Math.max(lim,Math.abs(s.w))); }); (P.imps||[]).forEach(s=>lim=Math.max(lim,Math.abs(s.w)));
+      const m=panel(reg,[-lim*1.25,lim*1.25],P.title);
+      P.curves.forEach((c,i)=>{ const col=css(c.c); curve(m,parts[i].cont,col,c.lw,c.d); parts[i].sp.forEach(s=>arrow(m,s.t,s.w,col)); });
+      (P.imps||[]).forEach(s=>arrow(m,s.t,s.w,css("--system")));
+    });
+    const rel=R.diff/Math.max(R.scale,1e-9);
+    document.getElementById("ro").innerHTML=`<span class="k">claim:</span> ${R.claim}<br><span class="k">max |solid − dashed| =</span> <b>${R.diff.toFixed(4)}</b> `+(rel<0.02?'<span class="ok">— same curve ✓</span>':'<span class="k">(numerical discretization)</span>');
+  }
+
+  // ---------- UI ----------
+  const HINTS={series:"Two filters in a row behave as ONE filter whose impulse response is h₁*h₂ (associativity). Try h₁ = e^(−t)u(t), h₂ = 2e^(−2t)u(t): the equivalent system is Clinic 3's result.",
+    parallel:"Two filters fed the same input, outputs summed, behave as ONE filter with impulse response h₁+h₂ (distributivity). Try h₂ = δ(t−1): the combined system is 'direct path + echo'.",
+    shift:"Delay the input and the output is delayed by the same amount — time-invariance, read off the convolution integral. Drag t₀.",
+    deriv:"Differentiate x (boxes → impulses), convolve the impulses (they just shift and scale h₁ — no integral), then integrate back. Try the staircase: three jumps, three shifted copies."};
+  function mk(id,lib,cur,on){ const box=document.getElementById(id); Object.keys(lib).forEach(k=>{ const b=document.createElement("button"); b.className=k===cur?"":"ghost"; b.textContent=lib[k].name; b.dataset.k=k; b.onclick=()=>{ on(k); [...box.children].forEach(c=>c.className=c.dataset.k===k?"":"ghost"); draw(); }; box.appendChild(b); }); }
+  mk("xb",XS,xk,k=>xk=k); mk("h1b",HS,h1k,k=>h1k=k); mk("h2b",HS,h2k,k=>h2k=k);
+  const modes=document.getElementById("modes");
+  [...modes.children].forEach(b=>b.onclick=()=>{ mode=b.dataset.m; [...modes.children].forEach(c=>{c.className=c===b?"sel":"ghost";}); document.getElementById("h2card").style.display=(mode==="series"||mode==="parallel")?"":"none"; document.getElementById("t0card").style.display=mode==="shift"?"":"none"; document.getElementById("mhint").textContent=HINTS[mode]; draw(); });
+  document.getElementById("t0").addEventListener("input",e=>{ t0=+e.target.value; document.getElementById("t0v").textContent=t0.toFixed(1); draw(); });
+  document.getElementById("t0v").textContent=t0.toFixed(1); document.getElementById("mhint").textContent=HINTS[mode];
+  document.getElementById("theme").onclick=()=>{ document.body.classList.toggle("dark"); document.getElementById("theme").textContent=document.body.classList.contains("dark")?"☀️ Light":"🌙 Dark"; draw(); };
+  window.__lab={compute, set:(o)=>{ if(o.mode)mode=o.mode; if(o.x)xk=o.x; if(o.h1)h1k=o.h1; if(o.h2)h2k=o.h2; if(o.t0!==undefined)t0=o.t0; }, XS, HS};
+  draw();
+})();
+</script>
+</body>
+</html>

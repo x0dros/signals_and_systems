@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Helix &amp; Shadows Explorer</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 560px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px;touch-action:none;cursor:grab}
+  canvas:active{cursor:grabbing}
+  .controls{flex:0 0 300px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--accent)}
+  button{cursor:pointer;border:none;border-radius:8px;padding:8px 11px;font-size:13px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  .views{display:flex;flex-wrap:wrap;gap:6px}
+  .views button{font-size:12px}
+  .slider{margin:10px 0}
+  .slider label{font-size:12px;color:var(--muted);display:flex;justify-content:space-between}
+  input[type=range]{width:100%}
+  .toggle{display:flex;align-items:center;gap:8px;font-size:13px;margin:7px 0}
+  .legend{font-size:12.5px;line-height:1.9}
+  .k{color:var(--muted)}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:middle}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+  .rowbtns{display:flex;gap:8px;margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Helix &amp; Shadows — where cosine and sine come from</h1>
+    <p>ECE 302 · <b>drag the plane to rotate.</b> The helix is <code>e^{jωt}</code>; its shadows are a cosine (floor), a sine (wall), and a circle (head-on).</p>
+  </div>
+  <button id="theme" class="ghost" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="780" aria-label="3D helix"></canvas>
+    <div class="hint">Drag to orbit · use the view buttons for the three key angles · play the dot to watch the shadows being traced.</div>
+  </div>
+
+  <div class="controls">
+    <div class="card">
+      <h2>Views</h2>
+      <div class="views">
+        <button class="ghost" data-view="side">From the side → sine</button>
+        <button class="ghost" data-view="above">From above → cosine</button>
+        <button class="ghost" data-view="head">Head-on → circle</button>
+        <button class="ghost" data-view="iso">3/4 view</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Shape</h2>
+      <div class="slider">
+        <label>turns <span id="turnsv">4</span></label>
+        <input id="turns" type="range" min="1" max="6" step="1" value="4">
+      </div>
+      <div class="slider">
+        <label>spiral σ (decay/grow) <span id="sigmav">0.00</span></label>
+        <input id="sigma" type="range" min="-0.2" max="0.2" step="0.01" value="0">
+      </div>
+      <div class="hint">σ = 0 is a pure helix (Lecture 1). Make σ &lt; 0 and the helix spirals in — its shadows become damped sinusoids (Lecture 2).</div>
+    </div>
+
+    <div class="card">
+      <h2>Show</h2>
+      <div class="toggle"><input type="checkbox" id="sFloor" checked> <label for="sFloor">cosine shadow (floor)</label></div>
+      <div class="toggle"><input type="checkbox" id="sWall" checked> <label for="sWall">sine shadow (wall)</label></div>
+      <div class="toggle"><input type="checkbox" id="sEnd" checked> <label for="sEnd">circle (end view)</label></div>
+      <div class="toggle"><input type="checkbox" id="sDot" checked> <label for="sDot">moving point + its shadows</label></div>
+      <div class="rowbtns"><button id="play">⏸ Pause</button></div>
+      <div class="slider"><label>speed <span id="spdv">1.0×</span></label><input id="spd" type="range" min="0.1" max="3" step="0.1" value="1"></div>
+    </div>
+
+    <div class="card">
+      <h2>Current value</h2>
+      <div class="legend" id="val"></div>
+    </div>
+
+    <div class="card">
+      <h2>Legend</h2>
+      <div class="legend">
+        <div><span class="sw" style="background:#7b3ff2"></span> helix e^{jωt}</div>
+        <div><span class="sw" style="background:#0B6E4F"></span> cosine shadow (floor)</div>
+        <div><span class="sw" style="background:#C1121F"></span> sine shadow (wall)</div>
+        <div><span class="sw" style="background:#1D3557"></span> circle (head-on)</div>
+        <div><span class="sw" style="background:#E76F51"></span> current point</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const THEMES = {
+    light:{ helix:"#7b3ff2", cos:"#0B6E4F", sin:"#C1121F", circ:"#1D3557",
+            dot:"#E76F51", plane:"#9aa3b2", grid:"#cfd4e2", bg:"#ffffff", axis:"#33384a", txt:"#1D3557" },
+    dark:{  helix:"#b07be8", cos:"#3ddc97", sin:"#ff6b6b", circ:"#9db4d8",
+            dot:"#ff8a66", plane:"#3a4150", grid:"#2a2e38", bg:"#000000", axis:"#c7ccd8", txt:"#e6e9f0" }
+  };
+  let C = THEMES.light;
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+
+  const S = {
+    az: 0.6, el: 0.45, turns: 4, sigma: 0, omega: 1,
+    playing: true, phase: 0, speed: 1,
+    showFloor:true, showWall:true, showEnd:true, showDot:true
+  };
+  const KR = 78, KX = 15, RAD = 1.25;   // radial scale, time scale, plane half-extent
+
+  // ---- 3D: world (x=time, y=real, z=imag) -> screen ----
+  function T(){ return S.turns * 2 * Math.PI; }
+  function env(t){ return Math.exp(S.sigma * t); }
+
+  function project(x,y,z){
+    // scale & center
+    let X = (x - T()/2) * KX;
+    let Y = y * KR;
+    let Z = z * KR;
+    const ca=Math.cos(S.az), sa=Math.sin(S.az), ce=Math.cos(S.el), se=Math.sin(S.el);
+    // rotate about vertical (Z up) by az
+    let x1 =  X*ca + Y*sa;
+    let y1 = -X*sa + Y*ca;
+    let z1 =  Z;
+    // tilt about screen-right axis by el
+    let x2 = x1;
+    let y2 = y1*ce + z1*se;
+    let z2 = -y1*se + z1*ce;
+    return { sx: W/2 + x2, sy: H/2 - z2, d: y2 };
+  }
+
+  function line3(ctx,p1,p2,color,width,dash){
+    const a=project(p1[0],p1[1],p1[2]), b=project(p2[0],p2[1],p2[2]);
+    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.setLineDash(dash||[]);
+    ctx.beginPath(); ctx.moveTo(a.sx,a.sy); ctx.lineTo(b.sx,b.sy); ctx.stroke(); ctx.setLineDash([]);
+  }
+  function poly3(pts,color,width,dash){
+    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.setLineDash(dash||[]);
+    ctx.beginPath();
+    for(let i=0;i<pts.length;i++){ const p=project(pts[i][0],pts[i][1],pts[i][2]); if(i===0) ctx.moveTo(p.sx,p.sy); else ctx.lineTo(p.sx,p.sy);}
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  function quad(c1,c2,c3,c4,fill){
+    const ps=[c1,c2,c3,c4].map(c=>project(c[0],c[1],c[2]));
+    ctx.fillStyle=fill;
+    ctx.beginPath(); ctx.moveTo(ps[0].sx,ps[0].sy);
+    for(let i=1;i<4;i++) ctx.lineTo(ps[i].sx,ps[i].sy);
+    ctx.closePath(); ctx.fill();
+  }
+  function dot3(x,y,z,color,r){
+    const p=project(x,y,z); ctx.fillStyle=color;
+    ctx.beginPath(); ctx.arc(p.sx,p.sy,r,0,2*Math.PI); ctx.fill();
+  }
+
+  function helixPts(){
+    const N = Math.max(60, S.turns*64), tmax=T(), pts=[];
+    for(let i=0;i<=N;i++){ const t=tmax*i/N; const e=env(t); pts.push([t, e*Math.cos(S.omega*t), e*Math.sin(S.omega*t)]); }
+    return pts;
+  }
+
+  function render(){
+    ctx.fillStyle=C.bg; ctx.fillRect(0,0,W,H);
+    const tmax=T(), R=RAD;
+
+    // planes (very faint)
+    ctx.globalAlpha=0.07;
+    quad([0,-R,-R],[tmax,-R,-R],[tmax,R,-R],[0,R,-R], C.cos);   // floor (z=-R)
+    quad([0,R,-R],[tmax,R,-R],[tmax,R,R],[0,R,R], C.sin);       // wall (y=+R)
+    quad([tmax,-R,-R],[tmax,R,-R],[tmax,R,R],[tmax,-R,R], C.circ); // end (x=tmax)
+    ctx.globalAlpha=1;
+
+    // time axis
+    line3(ctx,[0,0,0],[tmax,0,0],C.axis,1.5);
+
+    const pts=helixPts();
+
+    // shadows
+    if(S.showFloor){ poly3(pts.map(p=>[p[0],p[1],-R]), C.cos, 2.4); }
+    if(S.showWall){ poly3(pts.map(p=>[p[0],R,p[2]]), C.sin, 2.4); }
+    if(S.showEnd){ poly3(pts.map(p=>[tmax,p[1],p[2]]), C.circ, 2.0); }
+
+    // helix as depth-sorted segments (so coils occlude -> reads as 3D)
+    const segs=[];
+    for(let i=0;i<pts.length-1;i++){
+      const a=project(pts[i][0],pts[i][1],pts[i][2]);
+      const b=project(pts[i+1][0],pts[i+1][1],pts[i+1][2]);
+      segs.push({a,b,d:(a.d+b.d)/2});
+    }
+    segs.sort((p,q)=>q.d-p.d); // far first
+    ctx.strokeStyle=C.helix; ctx.lineWidth=3.4; ctx.lineCap="round";
+    for(const s of segs){ ctx.beginPath(); ctx.moveTo(s.a.sx,s.a.sy); ctx.lineTo(s.b.sx,s.b.sy); ctx.stroke(); }
+
+    // moving point + its shadows
+    if(S.showDot){
+      const t=S.phase*tmax, e=env(t), y=e*Math.cos(S.omega*t), z=e*Math.sin(S.omega*t);
+      line3(ctx,[t,0,0],[t,y,z],C.helix,3);   // rotating e^{jωt} arrow (phasor / radius); head-on it sweeps the circle
+      if(S.showFloor){ line3(ctx,[t,y,z],[t,y,-R],C.cos,1,[5,5]); dot3(t,y,-R,C.cos,5); }
+      if(S.showWall){ line3(ctx,[t,y,z],[t,R,z],C.sin,1,[5,5]); dot3(t,R,z,C.sin,5); }
+      if(S.showEnd){ line3(ctx,[t,y,z],[tmax,y,z],C.circ,1,[5,5]); dot3(tmax,y,z,C.circ,5); }
+      dot3(t,y,z,C.dot,7);
+    }
+
+    // live numeric value of the current point
+    const tv=S.phase*tmax, ev=env(tv), reC=ev*Math.cos(S.omega*tv), imC=ev*Math.sin(S.omega*tv);
+    const mag=Math.hypot(reC,imC);
+    const angRad=((S.omega*tv)%(2*Math.PI)+2*Math.PI)%(2*Math.PI), angDeg=angRad*180/Math.PI;
+    const sgn = imC>=0 ? "+" : "−";
+    const magNote = Math.abs(S.sigma)<1e-9 ? " (stays 1 as it spins)" : "";
+    document.getElementById("val").innerHTML =
+      `<div><span class="k">t =</span> ${tv.toFixed(2)}</div>`+
+      `<div>e<sup>jωt</sup> = cos ωt + j·sin ωt</div>`+
+      `<div><b>= ${reC.toFixed(2)} ${sgn} j${Math.abs(imC).toFixed(2)}</b></div>`+
+      `<div><span class="k">polar:</span> ${mag.toFixed(2)} ∠ ${angDeg.toFixed(0)}°</div>`+
+      `<div><span class="k">|e<sup>jωt</sup>| =</span> ${mag.toFixed(2)}${magNote}</div>`+
+      `<div><span class="k">angle ωt =</span> ${angDeg.toFixed(0)}° = ${(angRad/Math.PI).toFixed(2)}π rad</div>`;
+  }
+
+  // ---- interaction ----
+  let drag=null;
+  cv.addEventListener("pointerdown",(e)=>{ drag={x:e.clientX,y:e.clientY}; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointermove",(e)=>{
+    if(!drag) return;
+    S.az += (e.clientX-drag.x)*0.01;
+    S.el += (e.clientY-drag.y)*0.01;
+    S.el = Math.max(-1.5, Math.min(1.5, S.el));
+    drag={x:e.clientX,y:e.clientY};
+  });
+  cv.addEventListener("pointerup",()=>{ drag=null; });
+  cv.addEventListener("pointercancel",()=>{ drag=null; });
+
+  const VIEWS={ side:{az:0,el:0}, above:{az:0,el:1.5}, head:{az:Math.PI/2,el:0}, iso:{az:0.6,el:0.45} };
+  document.querySelectorAll(".views button").forEach(b=>b.addEventListener("click",()=>{
+    const v=VIEWS[b.dataset.view]; S.az=v.az; S.el=v.el;
+  }));
+
+  document.getElementById("turns").addEventListener("input",(e)=>{ S.turns=+e.target.value; document.getElementById("turnsv").textContent=S.turns; });
+  document.getElementById("sigma").addEventListener("input",(e)=>{ S.sigma=+e.target.value; document.getElementById("sigmav").textContent=S.sigma.toFixed(2); });
+  document.getElementById("sFloor").addEventListener("change",e=>S.showFloor=e.target.checked);
+  document.getElementById("sWall").addEventListener("change",e=>S.showWall=e.target.checked);
+  document.getElementById("sEnd").addEventListener("change",e=>S.showEnd=e.target.checked);
+  document.getElementById("sDot").addEventListener("change",e=>S.showDot=e.target.checked);
+  const playBtn=document.getElementById("play");
+  playBtn.addEventListener("click",()=>{ S.playing=!S.playing; playBtn.textContent=S.playing?"⏸ Pause":"▶ Play"; });
+  document.getElementById("spd").addEventListener("input",e=>{ S.speed=+e.target.value; document.getElementById("spdv").textContent=S.speed.toFixed(1)+"×"; });
+  const themeBtn=document.getElementById("theme");
+  themeBtn.addEventListener("click",()=>{
+    const dark=document.body.classList.toggle("dark");
+    C=dark?THEMES.dark:THEMES.light; themeBtn.textContent=dark?"☀ Light":"🌙 Dark";
+  });
+
+  function frame(){
+    if(S.playing){ S.phase += 0.0022*S.speed; if(S.phase>1) S.phase-=1; }
+    render();
+    requestAnimationFrame(frame);
+  }
+  frame();
+})();
+</script>
+</body>
+</html>

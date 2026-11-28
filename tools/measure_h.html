@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Measure the Black Box</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 560px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 320px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 9px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .readout{font-size:13px;line-height:1.7}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+  .ok{color:var(--real);font-weight:700}
+  .bad{color:var(--imag);font-weight:700}
+  .big{font-weight:700;font-size:15px}
+  label.chk{display:flex;gap:8px;align-items:center;font-size:13px;margin-top:6px}
+  .step{font-size:11px;color:var(--muted);letter-spacing:.06em;text-transform:uppercase}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Measure the Black Box</h1>
+    <p>ECE 302 · a hidden system. <b>Kick it once</b> to read off h(t), guess what it is, then send other inputs and see whether h <b>predicts</b> the real output.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="600" aria-label="Black box measurement"></canvas>
+    <div class="hint" id="hint"></div>
+  </div>
+  <div class="controls">
+    <div class="card">
+      <div class="step">Setup</div>
+      <div class="btns" style="margin-top:6px"><button id="newBox">🎲 New black box</button><button id="reveal" class="ghost">Reveal</button></div>
+      <label class="chk"><input id="impostor" type="checkbox"> include non-LTI impostors</label>
+      <div class="readout" id="revealTxt"></div>
+    </div>
+    <div class="card">
+      <div class="step">Step 1 — probe</div>
+      <div class="btns" style="margin-top:6px"><button id="kick">⚡ Send an impulse δ(t)</button></div>
+      <div class="readout" id="hStatus"><span class="k">h(t) not measured yet.</span></div>
+    </div>
+    <div class="card">
+      <div class="step">Step 2 — identify it from h</div>
+      <div class="btns" id="guess" style="margin-top:6px"></div>
+      <div class="readout" id="guessTxt"></div>
+    </div>
+    <div class="card">
+      <div class="step">Step 3 — does h predict everything?</div>
+      <div class="btns" id="inputs" style="margin-top:6px"></div>
+      <div class="readout" id="predTxt"></div>
+      <div class="hint">Solid = what the box really outputs. Dashed = the prediction <code>∫x(τ)h(t−τ)dτ</code> using only the h you measured in Step 1.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const T0=-1, T1=8, DT=0.01, NT=Math.round((T1-T0)/DT)+1;
+  const t=new Float64Array(NT); for(let i=0;i<NT;i++) t[i]=T0+i*DT;
+  const idx=(tt)=>Math.round((tt-T0)/DT);
+  const u=(x)=>x>=0?1:0;
+  const SPIKE=10;                     // |sample| above this = numerical impulse (height 1/DT = 100)
+
+  // ---------- black boxes: operators on the grid ----------
+  const shift=(x,s)=>{ const o=new Float64Array(NT); const k=Math.round(s/DT); for(let i=0;i<NT;i++){ const j=i-k; o[i]=(j>=0&&j<NT)?x[j]:0; } return o; };
+  function convOnGrid(x,h){ const y=new Float64Array(NT), i0=idx(0); for(let i=0;i<NT;i++){ let s=0; for(let k=i0;k<=i;k++) s+=h[k]*x[i-k+i0]; y[i]=s*DT; } return y; }
+  const sampled=(f)=>{ const h=new Float64Array(NT); for(let i=0;i<NT;i++) h[i]=f(t[i]); return h; };
+  const rnd=(arr)=>arr[Math.floor(Math.random()*arr.length)];
+
+  const LTI=[
+    {id:"gain", name:"gain  y=k·x", make:()=>{const k=rnd([0.5,2,3]); return {desc:`gain, k=${k}`, op:(x)=>x.map(v=>k*v), h:`h(t)=${k}·δ(t)`};}},
+    {id:"delay", name:"pure delay  y=x(t−t₀)", make:()=>{const d=rnd([1,1.5,2,3]); return {desc:`pure delay, t₀=${d}`, op:(x)=>shift(x,d), h:`h(t)=δ(t−${d})`};}},
+    {id:"rc", name:"RC low-pass", make:()=>{const tau=rnd([0.5,1,2]); const h=sampled(x=>u(x)*Math.exp(-x/tau)/tau); return {desc:`RC low-pass, RC=${tau}`, op:(x)=>convOnGrid(x,h), h:`h(t)=(1/${tau})e^(−t/${tau})u(t)`};}},
+    {id:"echo", name:"echo  y=x+α·x(t−Δ)", make:()=>{const a=rnd([0.3,0.5,0.8]), d=rnd([1,2,3]); return {desc:`echo, α=${a}, Δ=${d}`, op:(x)=>{const s=shift(x,d); return x.map((v,i)=>v+a*s[i]);}, h:`h(t)=δ(t)+${a}·δ(t−${d})`};}},
+    {id:"avg", name:"moving average", make:()=>{const W=rnd([0.5,1,2]); const h=sampled(x=>(x>=0&&x<W)?1/W:0); return {desc:`moving average, W=${W}`, op:(x)=>convOnGrid(x,h), h:`h(t)=(1/${W})[u(t)−u(t−${W})]`};}},
+    {id:"int", name:"integrator", make:()=>({desc:"integrator", op:(x)=>{const y=new Float64Array(NT); let s=0; for(let i=0;i<NT;i++){ s+=x[i]*DT; y[i]=s; } return y;}, h:"h(t)=u(t)"})},
+  ];
+  const IMPOSTORS=[
+    {id:"tv", name:"time-varying gain (not TI)", make:()=>({desc:"time-varying gain y=(1+0.5·sin 2t)·x — linear but NOT time-invariant", op:(x)=>x.map((v,i)=>(1+0.5*Math.sin(2*t[i]))*v), h:"looks like h(t)=δ(t) — but only at the moment you kicked it!"})},
+    {id:"rect", name:"half-wave rectifier (not linear)", make:()=>({desc:"half-wave rectifier y=max(x,0) — time-invariant but NOT linear", op:(x)=>x.map(v=>Math.max(v,0)), h:"looks like h(t)=δ(t) — a plain wire. It isn't."})},
+  ];
+  const INPUTS={
+    pulse:{name:"pulse", f:(x)=>(x>=0&&x<2)?1:0},
+    step:{name:"step", f:(x)=>u(x)},
+    bump:{name:"smooth bump", f:(x)=>(x>=0&&x<=3)?Math.sin(Math.PI*x/3):0},
+    sine:{name:"sinusoid (has negatives)", f:(x)=>u(x)*Math.sin(2*x)},
+    two:{name:"two pulses", f:(x)=>((x>=0&&x<1)||(x>=2.5&&x<3.5))?1:0},
+  };
+
+  // ---------- state ----------
+  let box=null, boxId=null, hMeas=null, guessed=null, curInput=null, revealed=false, boxNum=0;
+  // Shuffle-bag: deal every system once (random order) before any repeats, never the same twice in a row.
+  let bag=[], bagKey="";
+  function dealSpec(pool){
+    const key=pool.map(s=>s.id).join(",");
+    if(key!==bagKey||bag.length===0){
+      bag=pool.slice(); for(let i=bag.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [bag[i],bag[j]]=[bag[j],bag[i]]; }
+      if(bag.length>1&&bag[bag.length-1].id===boxId){ [bag[0],bag[bag.length-1]]=[bag[bag.length-1],bag[0]]; }
+      bagKey=key;
+    }
+    return bag.pop();
+  }
+  function newBox(){
+    const pool=document.getElementById("impostor").checked?LTI.concat(IMPOSTORS):LTI;
+    const spec=dealSpec(pool); boxId=spec.id; box=spec.make(); boxNum++;
+    hMeas=null; guessed=null; curInput=null; revealed=false;
+    document.getElementById("hStatus").innerHTML='<span class="k">h(t) not measured yet.</span>';
+    document.getElementById("guessTxt").textContent=""; document.getElementById("predTxt").textContent=""; document.getElementById("revealTxt").textContent="";
+    setEnabled(); draw();
+  }
+  function setEnabled(){ [...document.getElementById("guess").children].forEach(b=>b.disabled=!hMeas); [...document.getElementById("inputs").children].forEach(b=>b.disabled=!hMeas); }
+  function kick(){
+    const d=new Float64Array(NT); d[idx(0)]=1/DT;          // numerical unit impulse: area 1
+    hMeas=box.op(d); curInput={name:"impulse δ(t)", x:d, y:hMeas, isKick:true};
+    document.getElementById("hStatus").innerHTML='<span class="ok">h(t) measured ✓</span> <span class="k">— read its shape, then identify the box.</span>';
+    setEnabled(); draw();
+  }
+  function guess(id){
+    guessed=id; const right=id===boxId;
+    document.getElementById("guessTxt").innerHTML= right? `<span class="ok">Correct!</span> ${box.desc}` : `<span class="bad">Not this one.</span> Look again at h(t): where is its energy in time? Try another guess or press Reveal.`;
+    if(right) revealed=true, document.getElementById("revealTxt").innerHTML=`<span class="k">Box:</span> ${box.desc}<br><span class="k">${box.h}</span>`;
+  }
+  function sendInput(key){
+    const X=INPUTS[key]; const x=new Float64Array(NT); for(let i=0;i<NT;i++) x[i]=X.f(t[i]);
+    const y=box.op(x); const pred=convOnGrid(x,hMeas);
+    let err=0, scale=0; for(let i=0;i<NT;i++){ err=Math.max(err,Math.abs(y[i]-pred[i])); scale=Math.max(scale,Math.abs(y[i])); }
+    const rel=err/Math.max(scale,1e-9);
+    curInput={name:X.name, x, y, pred, err, rel, isKick:false};
+    const good=rel<0.05;
+    document.getElementById("predTxt").innerHTML = good
+      ? `max |true − predicted| = <span class="big ok">${err.toFixed(3)}</span> — <span class="ok">h predicted it.</span> One kick really did tell you everything.`
+      : `max |true − predicted| = <span class="big bad">${err.toFixed(3)}</span> — <span class="bad">prediction FAILED.</span> This box is <b>not LTI</b>: the impulse response is not enough to predict other inputs.`;
+    draw();
+  }
+  function reveal(){ revealed=true; document.getElementById("revealTxt").innerHTML=`<span class="k">Box:</span> ${box.desc}<br><span class="k">${box.h}</span>`; draw(); }
+
+  // ---------- drawing ----------
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const css=(v)=>getComputedStyle(document.body).getPropertyValue(v).trim();
+  function splitSpikes(arr){ const cont=new Float64Array(NT), sp=[]; for(let i=0;i<NT;i++){ if(Math.abs(arr[i])>SPIKE) sp.push({t:t[i],w:arr[i]*DT}); else cont[i]=arr[i]; } return {cont,sp}; }
+  function panel(reg,ylim,title){
+    const {x,y,w,h}=reg; ctx.strokeStyle=css("--border"); ctx.lineWidth=1; ctx.strokeRect(x,y,w,h);
+    ctx.fillStyle=css("--text"); ctx.font="bold 14px system-ui,sans-serif"; ctx.textAlign="left"; ctx.fillText(title,x+8,y+18);
+    const X=(tt)=>x+(tt-T0)/(T1-T0)*w, Y=(v)=>y+h-(v-ylim[0])/(ylim[1]-ylim[0])*h;
+    ctx.strokeStyle=css("--muted"); ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x,Y(0)); ctx.lineTo(x+w,Y(0)); ctx.stroke();
+    ctx.fillStyle=css("--muted"); ctx.font="11px system-ui,sans-serif"; ctx.textAlign="center";
+    for(let tt=0;tt<=T1;tt+=1){ ctx.beginPath(); ctx.moveTo(X(tt),Y(0)-3); ctx.lineTo(X(tt),Y(0)+3); ctx.stroke(); ctx.fillText(tt,X(tt),y+h-4); }
+    return {X,Y};
+  }
+  function curve(m,arr,color,lw,dash){ ctx.strokeStyle=color; ctx.lineWidth=lw; ctx.setLineDash(dash||[]); ctx.beginPath(); for(let i=0;i<NT;i++){ const px=m.X(t[i]),py=m.Y(arr[i]); if(i===0)ctx.moveTo(px,py); else ctx.lineTo(px,py);} ctx.stroke(); ctx.setLineDash([]); }
+  function arrow(m,tt,w,color,lw){ const x=m.X(tt),y0=m.Y(0),y1=m.Y(w); ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=lw; ctx.beginPath(); ctx.moveTo(x,y0); ctx.lineTo(x,y1); ctx.stroke(); const s=Math.sign(w)||1, hs=Math.min(7,Math.abs(y1-y0)*0.6); ctx.beginPath(); ctx.moveTo(x,y1); ctx.lineTo(x-4,y1+s*hs); ctx.lineTo(x+4,y1+s*hs); ctx.closePath(); ctx.fill(); }
+  function legend(items,x,y){ ctx.font="12px system-ui,sans-serif"; ctx.textAlign="left"; items.forEach((it,i)=>{ ctx.strokeStyle=it.c; ctx.lineWidth=it.lw||2; ctx.setLineDash(it.d||[]); ctx.beginPath(); ctx.moveTo(x,y+i*16); ctx.lineTo(x+26,y+i*16); ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle=css("--text"); ctx.fillText(it.l,x+32,y+i*16+4); }); }
+  const lim=(parts)=>{ let m=0.1; for(const p of parts){ if(p instanceof Float64Array){ for(const v of p) m=Math.max(m,Math.abs(v)); } else for(const s of p) m=Math.max(m,Math.abs(s.w)); } return m*1.2; };
+
+  function draw(){
+    ctx.fillStyle=css("--bg"); ctx.fillRect(0,0,cv.width,cv.height);
+    const pad=14, H=(cv.height-3*pad)/2;
+    const rA={x:pad,y:pad,w:cv.width-2*pad,h:H}, rB={x:pad,y:2*pad+H,w:cv.width-2*pad,h:H};
+    const boxLabel = `box #${boxNum}: ` + (revealed ? box.desc : "???  (hidden system)");
+    if(!curInput){
+      panel(rA,[-1.2,1.2],"input  x(t)  — nothing sent yet"); panel(rB,[-1.2,1.2],`output of the black box  [${boxLabel}]`);
+      document.getElementById("hint").textContent="Start with Step 1: kick the box with an impulse and look at what comes out — that shape is h(t).";
+      return;
+    }
+    const xi=splitSpikes(curInput.x), yo=splitSpikes(curInput.y);
+    const la=lim([xi.cont,xi.sp]); const mA=panel(rA,[-la,la],`input  x(t) = ${curInput.name}`);
+    curve(mA,xi.cont,css("--signal"),2.4); xi.sp.forEach(s=>arrow(mA,s.t,s.w,css("--signal"),3));
+    if(curInput.isKick){
+      const lb=lim([yo.cont,yo.sp]); const mB=panel(rB,[-lb,lb],`output = the impulse response h(t)   [${boxLabel}]`);
+      curve(mB,yo.cont,css("--accent"),2.6); yo.sp.forEach(s=>arrow(mB,s.t,s.w,css("--accent"),3));
+      if(yo.sp.length){ ctx.fillStyle=css("--muted"); ctx.font="12px system-ui,sans-serif"; ctx.textAlign="left"; ctx.fillText("arrows = impulses in h (weight shown by height)",rB.x+10,rB.y+36); }
+      document.getElementById("hint").textContent="Read h like a story: is it a single spike (memoryless)? a shifted spike (delay)? two spikes (echo)? a decaying curve (RC)? a flat block (averager)? a step that never ends (integrator — and unstable!)?";
+    } else {
+      const po=splitSpikes(curInput.pred);
+      const lb=lim([yo.cont,yo.sp,po.cont,po.sp]); const mB=panel(rB,[-lb,lb],`output: real (solid)  vs  predicted from h (dashed)   [${boxLabel}]`);
+      curve(mB,yo.cont,css("--accent"),2.8); yo.sp.forEach(s=>arrow(mB,s.t,s.w,css("--accent"),3));
+      curve(mB,po.cont,css("--text"),1.8,[6,4]); po.sp.forEach(s=>arrow(mB,s.t+0.03,s.w,css("--text"),1.5));
+      legend([{l:"real output of the box",c:css("--accent"),lw:3},{l:"prediction ∫x(τ)h(t−τ)dτ from measured h",c:css("--text"),d:[6,4]}],rB.x+rB.w-330,rB.y+30);
+      document.getElementById("hint").textContent= curInput.rel<0.05 ? "They overlap: the one impulse response predicted this input exactly. Try the others — including the sinusoid." : "They disagree. Whatever this box is, it is not LTI — so knowing h(t) does not determine its other outputs. (Which of the two properties did it break?)";
+    }
+  }
+
+  // ---------- UI ----------
+  const gBox=document.getElementById("guess");
+  LTI.concat(IMPOSTORS).forEach(s=>{ const b=document.createElement("button"); b.className="ghost"; b.textContent=s.name; b.dataset.id=s.id; b.onclick=()=>guess(s.id); gBox.appendChild(b); });
+  const iBox=document.getElementById("inputs");
+  Object.keys(INPUTS).forEach(k=>{ const b=document.createElement("button"); b.className="ghost"; b.textContent=INPUTS[k].name; b.onclick=()=>sendInput(k); iBox.appendChild(b); });
+  document.getElementById("kick").onclick=kick;
+  document.getElementById("newBox").onclick=newBox;
+  document.getElementById("reveal").onclick=reveal;
+  document.getElementById("impostor").addEventListener("change",()=>{ [...gBox.children].forEach(b=>{ if(IMPOSTORS.some(s=>s.id===b.dataset.id)) b.style.display=document.getElementById("impostor").checked?"":"none"; }); newBox(); });
+  [...gBox.children].forEach(b=>{ if(IMPOSTORS.some(s=>s.id===b.dataset.id)) b.style.display="none"; });
+  document.getElementById("theme").onclick=()=>{ document.body.classList.toggle("dark"); document.getElementById("theme").textContent=document.body.classList.contains("dark")?"☀️ Light":"🌙 Dark"; draw(); };
+
+  window.__mh={LTI,IMPOSTORS,INPUTS,convOnGrid,t,DT,idx, run:(spec,inputKey)=>{ const b=spec.make(); const d=new Float64Array(NT); d[idx(0)]=1/DT; const h=b.op(d); const X=INPUTS[inputKey]; const x=new Float64Array(NT); for(let i=0;i<NT;i++) x[i]=X.f(t[i]); const y=b.op(x), p=convOnGrid(x,h); let e=0,s=0; for(let i=0;i<NT;i++){ e=Math.max(e,Math.abs(y[i]-p[i])); s=Math.max(s,Math.abs(y[i])); } return {desc:b.desc, err:e, rel:e/Math.max(s,1e-9)}; }};
+  newBox();
+})();
+</script>
+</body>
+</html>

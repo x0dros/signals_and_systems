@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Sampling Lab</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51; --grid:#e9ebf2;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f; --grid:#22262f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg)}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px;max-width:900px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 640px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 330px;display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+  .card h2{margin:0 0 8px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:6px;font-size:12px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.65}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  .bad{color:var(--imag);font-weight:700}.good{color:var(--real);font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Sampling Lab</h1>
+    <p>ECE 302 · Lecture 18. A cosine at frequency f is sampled f<sub>s</sub> times per second. See the samples, the curve an ideal low-pass rebuilds from them, the spectrum copies every f<sub>s</sub>, and a wheel filmed at the same rate. If f &gt; f<sub>s</sub>/2 the rebuilt curve is an alias.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="640" aria-label="time and frequency plots"></canvas>
+    <div class="hint">Top: the true cosine (thin navy), the samples (red dots), and the curve rebuilt from the samples by the ideal low-pass of cutoff f<sub>s</sub>/2 (orange). Bottom: the true frequency ±f (navy), its copies at ±f + k f<sub>s</sub> (purple), the band |f| &lt; f<sub>s</sub>/2 that the rebuilding keeps (green), and the frequency that comes out (orange).</div>
+  </div>
+  <div class="controls">
+    <div class="card">
+      <h2>1 · Tone and sampling rate</h2>
+      <div class="slider"><div id="fLab"></div><input type="range" id="f" min="0" max="1000"></div>
+      <div class="slider"><div id="fsLab"></div><input type="range" id="fs" min="0" max="1000"></div>
+      <div class="btns" style="margin-top:8px" id="presets"></div>
+    </div>
+    <div class="card">
+      <h2>2 · The wheel, filmed at f<sub>s</sub></h2>
+      <canvas id="wheel" width="320" height="170" style="border:none"></canvas>
+      <div class="hint" id="wheelTxt"></div>
+    </div>
+    <div class="card">
+      <h2>3 · Listen</h2>
+      <div class="btns">
+        <button id="playTrue" class="ghost">▶ true tone f</button>
+        <button id="playAlias" class="ghost">▶ rebuilt tone</button>
+        <button id="stop" class="ghost">■ stop</button>
+      </div>
+      <div class="hint">Tones above about 16 kHz may be inaudible.</div>
+    </div>
+    <div class="card">
+      <h2>Readout</h2>
+      <div class="readout" id="readout"></div>
+    </div>
+  </div>
+</div>
+<script>
+"use strict";
+const TWO_PI=2*Math.PI, $=id=>document.getElementById(id);
+const FMIN=1, FMAX=48000;
+let f=7000, fs=10000;
+const toPos=v=>1000*Math.log(v/FMIN)/Math.log(FMAX/FMIN), fromPos=q=>FMIN*Math.pow(FMAX/FMIN,q/1000);
+const fmt=v=>{const a=Math.abs(v);if(a>=1000)return (v/1000).toPrecision(4).replace(/\.?0+$/,"")+" kHz";return (+v.toPrecision(4)).toString()+" Hz";};
+
+// The alias: the samples of cos(2π f t) are the samples of cos(2π fa t) with fa = f − m fs, m = round(f/fs).
+function alias(f,fs){const m=Math.round(f/fs);const fa=f-m*fs;return {m,fa,seen:Math.abs(fa)};}
+
+const PRESETS=[
+  {name:"7 kHz at 10 kHz",f:7000,fs:10000},
+  {name:"3 kHz at 10 kHz",f:3000,fs:10000},
+  {name:"13 kHz at 10 kHz",f:13000,fs:10000},
+  {name:"wheel 23 at 24 Hz",f:23,fs:24},
+  {name:"wheel 25 at 24 Hz",f:25,fs:24},
+  {name:"frozen: f = fs",f:10000,fs:10000},
+  {name:"CD: 15 kHz at 44.1 kHz",f:15000,fs:44100}
+];
+function buildPresets(){const b=$("presets");for(const p of PRESETS){const e=document.createElement("button");e.className="ghost";e.textContent=p.name;e.onclick=()=>{f=p.f;fs=p.fs;sync();};b.appendChild(e);}}
+function sync(){$("f").value=toPos(f);$("fs").value=toPos(fs);$("fLab").innerHTML=`tone f = <b>${fmt(f)}</b>`;$("fsLab").innerHTML=`sampling rate f<sub>s</sub> = <b>${fmt(fs)}</b> &nbsp;(f<sub>s</sub>/2 = ${fmt(fs/2)})`;draw();}
+$("f").oninput=e=>{f=Math.round(fromPos(+e.target.value));sync();};
+$("fs").oninput=e=>{fs=Math.round(fromPos(+e.target.value));sync();};
+
+const cv=$("cv"), g=cv.getContext("2d");
+const css=v=>getComputedStyle(document.body).getPropertyValue(v).trim();
+function draw(){
+  const a=alias(f,fs);
+  g.fillStyle=css("--bg");g.fillRect(0,0,cv.width,cv.height);
+  const L=60,W=cv.width-L-24;
+  // ---------- time panel: show 12 sample periods
+  const T0=30,TH=250, span=12/fs, ty=v=>T0+TH/2-v*TH*0.42;
+  g.strokeStyle=css("--border");g.strokeRect(L,T0,W,TH);
+  g.fillStyle=css("--text");g.font="600 13px sans-serif";g.fillText("Time: true cosine, samples, and the curve rebuilt from the samples",L+6,T0-8);
+  g.strokeStyle=css("--grid");g.beginPath();g.moveTo(L,ty(0));g.lineTo(L+W,ty(0));g.stroke();
+  const tx=t=>L+W*t/span;
+  const curve=(fn,col,lw)=>{g.strokeStyle=col;g.lineWidth=lw;g.beginPath();for(let i=0;i<=1600;i++){const t=span*i/1600;const X=tx(t),Y=ty(fn(t));i?g.lineTo(X,Y):g.moveTo(X,Y);}g.stroke();};
+  curve(t=>Math.cos(TWO_PI*f*t),css("--signal"),1);
+  curve(t=>Math.cos(TWO_PI*a.fa*t),css("--system"),2.6);
+  g.fillStyle=css("--imag");
+  for(let n=0;n<=12;n++){const t=n/fs;g.beginPath();g.arc(tx(t),ty(Math.cos(TWO_PI*f*t)),5,0,TWO_PI);g.fill();}
+  g.fillStyle=css("--muted");g.font="12px sans-serif";
+  for(let n=0;n<=12;n+=2){g.fillText(`${n}T`+String.fromCharCode(8347),tx(n/fs)-8,T0+TH+15);}
+  // ---------- frequency panel
+  const F0=330,FH=250; g.strokeStyle=css("--border");g.strokeRect(L,F0,W,FH);
+  g.fillStyle=css("--text");g.font="600 13px sans-serif";g.fillText("Frequency: the tone ±f, its copies every fₛ, and what the rebuilding keeps",L+6,F0-8);
+  const fspan=Math.max(1.6*fs,1.25*f+0.6*fs), fx=v=>L+W/2+v/fspan*W/2, base=F0+FH-24;
+  g.fillStyle=css("--real");g.globalAlpha=0.12;g.fillRect(fx(-fs/2),F0+1,fx(fs/2)-fx(-fs/2),FH-2);g.globalAlpha=1;
+  g.strokeStyle=css("--grid");g.beginPath();g.moveTo(L,base);g.lineTo(L+W,base);g.stroke();
+  const stem=(v,h,col,lw,dash)=>{if(v<-fspan||v>fspan)return;g.strokeStyle=col;g.lineWidth=lw;g.setLineDash(dash||[]);g.beginPath();g.moveTo(fx(v),base);g.lineTo(fx(v),base-h);g.stroke();g.setLineDash([]);g.fillStyle=col;g.beginPath();g.arc(fx(v),base-h,4,0,TWO_PI);g.fill();};
+  const kmax=Math.ceil(2*fspan/fs)+1;
+  for(let k=-kmax;k<=kmax;k++){if(k===0)continue;stem(f+k*fs,120,css("--accent"),1.6,[5,4]);stem(-f+k*fs,120,css("--accent"),1.6,[5,4]);}
+  stem(f,170,css("--signal"),2.6);stem(-f,170,css("--signal"),2.6);
+  stem(a.seen,140,css("--system"),4);stem(-a.seen,140,css("--system"),4);
+  g.fillStyle=css("--muted");g.font="11px sans-serif";
+  for(let k=-3;k<=3;k++){const v=k*fs/2;if(Math.abs(v)>fspan)continue;const lab={"-3":"−3fₛ/2","-2":"−fₛ","-1":"−fₛ/2","0":"0","1":"fₛ/2","2":"fₛ","3":"3fₛ/2"}[String(k)];g.fillText(lab,fx(v)-12,base+16);g.strokeStyle=css("--grid");g.beginPath();g.moveTo(fx(v),base);g.lineTo(fx(v),base+4);g.stroke();}
+  // ---------- readout
+  const ok=f<fs/2;
+  $("readout").innerHTML=`f = ${fmt(f)}, f<sub>s</sub> = ${fmt(fs)}<br>`+
+    `f / f<sub>s</sub> = ${(f/fs).toFixed(3)} → nearest whole number m = ${a.m}<br>`+
+    `seen at |f − m f<sub>s</sub>| = |${fmt(f)} − ${a.m}·${fmt(fs)}| = <b>${fmt(a.seen)}</b><br>`+
+    (ok?`<span class="good">f &lt; f<sub>s</sub>/2: no aliasing, the rebuilt tone is the true tone.</span>`:
+        `<span class="bad">f ≥ f<sub>s</sub>/2: aliased. To keep this tone, sample faster than 2f = ${fmt(2*f)}.</span>`);
+  $("wheelTxt").innerHTML=`Scaled so the camera takes 10 frames/s: the wheel turns ${(10*f/fs).toFixed(2)} rev/s, and on film it seems to turn ${(10*a.fa/fs).toFixed(2)} rev/s${a.fa<0?" (backwards)":Math.abs(a.fa)<1e-9?" (frozen)":""}.`;
+}
+
+// ---------- wheel: true rotation (left, smooth) and filmed at fs (right, one frame every 1/fs, scaled to 10 fps)
+const wc=$("wheel"), wg=wc.getContext("2d"); let t0=performance.now(), lastFrame=-1, filmAngle=0;
+function wheelLoop(now){
+  const t=(now-t0)/1000, rev=10*f/fs;          // true rev/s after scaling
+  const frame=Math.floor(t*10); if(frame!==lastFrame){lastFrame=frame;filmAngle=TWO_PI*rev*frame/10;}
+  wg.fillStyle=css("--panel");wg.fillRect(0,0,wc.width,wc.height);
+  const draw1=(cx,ang,label)=>{wg.strokeStyle=css("--muted");wg.lineWidth=2;wg.beginPath();wg.arc(cx,85,58,0,TWO_PI);wg.stroke();
+    const x=cx+58*Math.sin(ang), y=85-58*Math.cos(ang);wg.strokeStyle=css("--signal");wg.lineWidth=3;wg.beginPath();wg.moveTo(cx,85);wg.lineTo(x,y);wg.stroke();
+    wg.fillStyle=css("--imag");wg.beginPath();wg.arc(x,y,7,0,TWO_PI);wg.fill();wg.fillStyle=css("--text");wg.font="12px sans-serif";wg.fillText(label,cx-40,165);};
+  draw1(80,TWO_PI*rev*t,"real (smooth)");draw1(240,filmAngle,"on film (fₛ)");
+  requestAnimationFrame(wheelLoop);
+}
+
+// ---------- audio
+let actx=null,src=null;
+function play(freq){try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();stopA();const sr=actx.sampleRate,n=Math.floor(sr*1.5),b=actx.createBuffer(1,n,sr),d=b.getChannelData(0);
+  for(let i=0;i<n;i++)d[i]=0.3*Math.cos(TWO_PI*freq*i/sr)*Math.min(1,Math.min(i,n-i)/(0.02*sr));src=actx.createBufferSource();src.buffer=b;src.connect(actx.destination);src.start();}catch(e){$("readout").insertAdjacentHTML("beforeend",`<div class="k">Audio not available: ${e.message}</div>`);}}
+function stopA(){if(src){try{src.stop();}catch(e){}src=null;}}
+$("playTrue").onclick=()=>play(f);$("playAlias").onclick=()=>play(alias(f,fs).seen);$("stop").onclick=stopA;
+$("theme").onclick=()=>{document.body.classList.toggle("dark");$("theme").textContent=document.body.classList.contains("dark")?"☀ Light":"🌙 Dark";draw();};
+buildPresets();sync();requestAnimationFrame(wheelLoop);
+window.__samplingLab={alias,set:(a,b)=>{f=a;fs=b;sync();}};
+</script>
+</body>
+</html>

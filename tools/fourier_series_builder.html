@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Fourier Series Builder</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 560px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 290px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 9px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:7px 10px;font-size:12.5px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  input[type=range]{width:100%}
+  input[type=number]{width:100%;padding:5px;border:1px solid var(--input-border);border-radius:6px;background:var(--input-bg);color:var(--text);text-align:center;font-size:13px}
+  .coefgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-top:8px}
+  .coeflbl{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;font-size:11px;color:var(--muted);text-align:center;margin-top:4px}
+  .toggle{display:flex;align-items:center;gap:8px;font-size:13px;margin-top:8px}
+  .big{font-size:26px;font-weight:700;color:var(--accent);text-align:center}
+  .readout{font-size:13px;line-height:1.7}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Fourier Series Builder — sinusoids adding up to a shape</h1>
+    <p>ECE 302 · add harmonics one at a time and watch the sum close in on the target (and the overshoot near jumps — Gibbs).</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="700" aria-label="Fourier series panels"></canvas>
+    <div class="hint">Top: target (gray) vs the sum of the first N harmonics (purple). Bottom: the spectrum — each harmonic's amplitude vs its frequency k (k=0 is the DC / average). Notice which harmonics are missing.</div>
+  </div>
+
+  <div class="controls">
+    <div class="card">
+      <h2>Target waveform</h2>
+      <div class="btns" id="wbtns"></div>
+    </div>
+    <div class="card" id="polycard" style="display:none">
+      <h2>Polynomial p(t) on [−π, π)</h2>
+      <div class="hint">c₀ + c₁t + c₂t² + c₃t³ + c₄t⁴, repeated every 2π. Fourier coefficients are computed numerically.</div>
+      <div class="coefgrid">
+        <input id="c0" type="number" step="0.1" value="0">
+        <input id="c1" type="number" step="0.1" value="0">
+        <input id="c2" type="number" step="0.1" value="1">
+        <input id="c3" type="number" step="0.1" value="0">
+        <input id="c4" type="number" step="0.1" value="0">
+      </div>
+      <div class="coeflbl"><span>c₀</span><span>c₁</span><span>c₂</span><span>c₃</span><span>c₄</span></div>
+    </div>
+    <div class="card">
+      <h2>Number of harmonics</h2>
+      <div class="big" id="Nval">1</div>
+      <input id="Nsl" type="range" min="1" max="30" step="1" value="1">
+      <div class="btns" style="margin-top:8px">
+        <button id="anim">▶ Animate</button>
+        <button class="ghost" id="one">Reset to 1</button>
+      </div>
+      <div class="toggle"><input type="checkbox" id="showH"> <label for="showH">show the individual harmonics</label></div>
+    </div>
+    <div class="card">
+      <h2>Readout</h2>
+      <div class="readout" id="readout"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const THEMES={
+    light:{tgt:"#8D99AE",sum:"#5A189A",harm:"#E76F51",bar:"#5A189A",dc:"#0B6E4F",barOff:"#c9cede",axis:"#33384a",grid:"#e3e6ee",tick:"#8D99AE",bg:"#ffffff"},
+    dark:{tgt:"#6b7385",sum:"#b07be8",harm:"#ff8a66",bar:"#b07be8",dc:"#3ddc97",barOff:"#3a4150",axis:"#c7ccd8",grid:"#2a2e38",tick:"#9aa3b2",bg:"#000000"}
+  };
+  let C=THEMES.light;
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const W=cv.width, H=cv.height, PI=Math.PI;
+  const KMAX=99;
+  const wrap=t=>(((t+PI)%(2*PI))+2*PI)%(2*PI)-PI;
+  const polyEval=(c,u)=>c[0]+u*(c[1]+u*(c[2]+u*(c[3]+u*c[4])));
+  const POLY=[0,0,1,0,0];   // c0..c4, default p(t)=t^2
+
+  // ---- waveforms: {name, jump, target, dc, list:[{k,amp,fn}], vmin, vmax} ----
+  function build(kind){
+    let dc=0, list=[], vmin=-1.4, vmax=1.4;
+    if(kind==="square"){ for(let k=1;k<=KMAX;k+=2){ const a=(4/PI)/k; list.push({k,amp:a,fn:t=>a*Math.sin(k*t)});} }
+    else if(kind==="triangle"){ let i=0; for(let k=1;k<=KMAX;k+=2){ const s=Math.pow(-1,i), a=(8/(PI*PI))/(k*k); list.push({k,amp:a,fn:t=>s*a*Math.sin(k*t)}); i++; } }
+    else if(kind==="sawtooth"){ for(let k=1;k<=KMAX;k++){ const s=Math.pow(-1,k+1), a=(2/PI)/k; list.push({k,amp:a,fn:t=>s*a*Math.sin(k*t)});} }
+    else if(kind==="halfrect"){ dc=1/PI; list.push({k:1,amp:0.5,fn:t=>0.5*Math.sin(t)});
+      for(let n=1;2*n<=KMAX;n++){ const k=2*n, c=-(2/PI)/(4*n*n-1); list.push({k,amp:Math.abs(c),fn:t=>c*Math.cos(k*t)});} }
+    else if(kind==="fullrect"){ dc=2/PI;
+      for(let n=1;2*n<=KMAX;n++){ const k=2*n, c=-(4/PI)/(4*n*n-1); list.push({k,amp:Math.abs(c),fn:t=>c*Math.cos(k*t)});} }
+    else if(kind==="pulse"){ dc=0.25;
+      for(let k=1;k<=KMAX;k++){ const c=(2/(PI*k))*Math.sin(k*PI/4); if(Math.abs(c)<1e-9) continue; list.push({k,amp:Math.abs(c),fn:t=>c*Math.cos(k*t)});} }
+    else if(kind==="poly"){ const c=POLY, M=1500, du=2*PI/M;
+      let A0=0; for(let i=0;i<M;i++){ A0+=polyEval(c,-PI+(i+0.5)*du); } dc=A0*du/(2*PI);
+      for(let k=1;k<=KMAX;k++){ let ak=0,bk=0; for(let i=0;i<M;i++){ const u=-PI+(i+0.5)*du,p=polyEval(c,u); ak+=p*Math.cos(k*u); bk+=p*Math.sin(k*u);}
+        const A=ak*du/PI, B=bk*du/PI, amp=Math.hypot(A,B); list.push({k,amp,fn:t=>A*Math.cos(k*t)+B*Math.sin(k*t)}); }
+      let mn=1e9,mx=-1e9; for(let i=0;i<=400;i++){ const p=polyEval(c,-PI+2*PI*i/400); if(p<mn)mn=p; if(p>mx)mx=p; }
+      const pad=0.15*Math.max(1e-6,mx-mn); vmin=Math.min(0,mn)-pad; vmax=Math.max(0,mx)+pad; }
+    return {dc,list,vmin,vmax};
+  }
+  const META={
+    square:{name:"Square",jump:2,target:t=>Math.sign(Math.sin(t))},
+    triangle:{name:"Triangle",jump:0,target:t=>(2/PI)*Math.asin(Math.sin(t))},
+    sawtooth:{name:"Sawtooth",jump:2,target:t=>{let u=(((t+PI)%(2*PI))+2*PI)%(2*PI)-PI;return u/PI;}},
+    halfrect:{name:"Half-wave rect",jump:0,target:t=>Math.max(Math.sin(t),0)},
+    fullrect:{name:"Full-wave rect",jump:0,target:t=>Math.abs(Math.sin(t))},
+    pulse:{name:"Pulse 25%",jump:1,target:t=>{let u=(((t+PI)%(2*PI))+2*PI)%(2*PI)-PI;return Math.abs(u)<PI/4?1:0;}},
+    poly:{name:"Polynomial",jump:0,poly:true,target:t=>polyEval(POLY,wrap(t))}
+  };
+
+  const S={ kind:"square", N:1, wave:build("square"), animate:false, showH:false, aCount:0 };
+  const sumAt=(t,N)=>{ let s=S.wave.dc; const L=Math.min(N,S.wave.list.length); for(let i=0;i<L;i++) s+=S.wave.list[i].fn(t); return s; };
+
+  const PADL=52, PADR=22;
+  const top={top:56,bot:356,vmin:-1.4,vmax:1.4}, bot={top:430,bot:650};
+  const TMIN=-PI, TMAX=3*PI;
+  const PXt=t=>PADL+(t-TMIN)/(TMAX-TMIN)*(W-PADL-PADR);
+  const PYv=(p,v)=>p.bot-(v-p.vmin)/(p.vmax-p.vmin)*(p.bot-p.top);
+
+  function render(){
+    ctx.fillStyle=C.bg; ctx.fillRect(0,0,W,H);
+    const N=S.N, wave=S.wave, meta=META[S.kind], L=Math.min(N,wave.list.length);
+    top.vmin=wave.vmin; top.vmax=wave.vmax;
+
+    // TOP
+    ctx.fillStyle=C.axis; ctx.font="13px sans-serif"; ctx.textAlign="left"; ctx.textBaseline="alphabetic";
+    ctx.fillText(`${meta.name} wave: target (gray) vs sum of first ${N} harmonic(s) (purple)`, PADL, top.top-10);
+    ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.fillStyle=C.tick; ctx.font="11px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="top";
+    for(let m=-1;m<=3;m++){ const x=PXt(m*PI); ctx.beginPath(); ctx.moveTo(x,top.top); ctx.lineTo(x,top.bot); ctx.stroke(); ctx.fillText(m===0?"0":m+"π",x,top.bot+3);}
+    const y0=PYv(top,0); ctx.strokeStyle=C.axis; ctx.lineWidth=1.3; ctx.beginPath(); ctx.moveTo(PADL,y0); ctx.lineTo(W-PADR,y0); ctx.stroke();
+
+    const Np=800, xs=[]; for(let i=0;i<=Np;i++) xs.push(TMIN+(TMAX-TMIN)*i/Np);
+    ctx.strokeStyle=C.tgt; ctx.lineWidth=2; ctx.beginPath();
+    xs.forEach((t,i)=>{const x=PXt(t),y=PYv(top,meta.target(t)); i?ctx.lineTo(x,y):ctx.moveTo(x,y);}); ctx.stroke();
+    if(S.showH){ ctx.strokeStyle=C.harm; ctx.globalAlpha=0.35; ctx.lineWidth=1.2;
+      for(let h=0;h<L;h++){ ctx.beginPath(); xs.forEach((t,i)=>{const x=PXt(t),y=PYv(top,wave.list[h].fn(t)); i?ctx.lineTo(x,y):ctx.moveTo(x,y);}); ctx.stroke(); }
+      ctx.globalAlpha=1; }
+    ctx.strokeStyle=C.sum; ctx.lineWidth=2.8; ctx.beginPath(); let peak=0;
+    xs.forEach((t,i)=>{const v=sumAt(t,N); if(Math.abs(v)>peak)peak=Math.abs(v); const x=PXt(t),y=PYv(top,v); i?ctx.lineTo(x,y):ctx.moveTo(x,y);}); ctx.stroke();
+
+    // BOTTOM spectrum
+    ctx.fillStyle=C.axis; ctx.font="13px sans-serif"; ctx.textAlign="left"; ctx.textBaseline="alphabetic";
+    ctx.fillText("Spectrum — amplitude of each harmonic (k = 0 is DC; highlighted = included)", PADL, bot.top-10);
+    const kShown=Math.max(15, wave.list[L-1].k+2);
+    const ampMax=1.08*Math.max(Math.abs(wave.dc), ...wave.list.map(h=>h.amp));
+    const PXk=k=>PADL+k/kShown*(W-PADL-PADR);
+    const PYb=a=>bot.bot-a/ampMax*(bot.bot-bot.top);
+    ctx.strokeStyle=C.axis; ctx.lineWidth=1.3; ctx.beginPath(); ctx.moveTo(PADL,bot.bot); ctx.lineTo(W-PADR,bot.bot); ctx.stroke();
+    ctx.fillStyle=C.tick; ctx.font="11px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="top";
+    const kstep=kShown<=15?1:(kShown<=30?2:5);
+    for(let k=0;k<=kShown;k+=kstep) ctx.fillText(k,PXk(k),bot.bot+4);
+    // DC stem
+    if(Math.abs(wave.dc)>1e-9){ const x=PXk(0),y=PYb(Math.abs(wave.dc));
+      ctx.strokeStyle=C.dc; ctx.lineWidth=3.4; ctx.beginPath(); ctx.moveTo(x,bot.bot); ctx.lineTo(x,y); ctx.stroke();
+      ctx.fillStyle=C.dc; ctx.beginPath(); ctx.arc(x,y,4.5,0,2*PI); ctx.fill();
+      ctx.textAlign="center"; ctx.textBaseline="bottom"; ctx.fillText("DC",x,y-6); ctx.textBaseline="top"; }
+    // harmonic stems
+    wave.list.forEach((h,idx)=>{ if(h.k>kShown)return; const x=PXk(h.k),y=PYb(h.amp);
+      ctx.strokeStyle=idx<L?C.bar:C.barOff; ctx.lineWidth=idx<L?3:2;
+      ctx.beginPath(); ctx.moveTo(x,bot.bot); ctx.lineTo(x,y); ctx.stroke();
+      ctx.fillStyle=idx<L?C.bar:C.barOff; ctx.beginPath(); ctx.arc(x,y,idx<L?4:3,0,2*PI); ctx.fill(); });
+
+    let html=`<span class="k">waveform:</span> ${meta.name}<br>`+
+      `<span class="k">harmonics:</span> <b>${N}</b> (highest k = ${wave.list[L-1].k})<br>`+
+      (Math.abs(wave.dc)>1e-9?`<span class="k">DC (average):</span> ${wave.dc.toFixed(3)}<br>`:``)+
+      `<span class="k">peak of sum:</span> ${peak.toFixed(3)}`;
+    if(meta.poly){ const j=Math.abs(polyEval(POLY,PI)-polyEval(POLY,-PI));
+      if(j>0.01) html+=`<br><span class="k">periodic jump at ±π = ${j.toFixed(2)} → Gibbs ringing there</span>`;
+      else html+=`<br><span class="k">continuous at ±π → no Gibbs</span>`; }
+    else if(meta.jump>0) html+=`<br><span class="k">Gibbs overshoot ≈ ${((peak-1)/meta.jump*100).toFixed(1)}% of the jump</span>`;
+    document.getElementById("readout").innerHTML=html;
+  }
+
+  // UI
+  const wbox=document.getElementById("wbtns");
+  Object.keys(META).forEach(k=>{ const b=document.createElement("button"); b.className="ghost"; b.textContent=META[k].name; b.dataset.k=k;
+    if(k===S.kind)b.classList.add("sel");
+    b.addEventListener("click",()=>{ S.kind=k; S.wave=build(k); [...wbox.children].forEach(c=>c.classList.remove("sel")); b.classList.add("sel");
+      document.getElementById("polycard").style.display = (k==="poly")?"block":"none"; });
+    wbox.appendChild(b); });
+  ["c0","c1","c2","c3","c4"].forEach((id,i)=>{ document.getElementById(id).addEventListener("input",e=>{
+    POLY[i]=parseFloat(e.target.value)||0; if(S.kind==="poly") S.wave=build("poly"); }); });
+  const Nsl=document.getElementById("Nsl"), Nval=document.getElementById("Nval");
+  Nsl.addEventListener("input",e=>{ S.N=+e.target.value; Nval.textContent=S.N; S.animate=false; document.getElementById("anim").textContent="▶ Animate"; });
+  const animBtn=document.getElementById("anim");
+  animBtn.addEventListener("click",()=>{ S.animate=!S.animate; animBtn.textContent=S.animate?"⏸ Stop":"▶ Animate"; if(S.animate&&S.N>=30)S.N=1; });
+  document.getElementById("one").addEventListener("click",()=>{ S.N=1; Nsl.value=1; Nval.textContent=1; S.animate=false; animBtn.textContent="▶ Animate"; });
+  document.getElementById("showH").addEventListener("change",e=>S.showH=e.target.checked);
+  const themeBtn=document.getElementById("theme");
+  themeBtn.addEventListener("click",()=>{ const d=document.body.classList.toggle("dark"); C=d?THEMES.dark:THEMES.light; themeBtn.textContent=d?"☀ Light":"🌙 Dark"; });
+
+  function loop(){
+    if(S.animate){ S.aCount++; if(S.aCount>=26){ S.aCount=0; S.N++; if(S.N>30)S.N=1; Nsl.value=S.N; Nval.textContent=S.N; } }
+    render(); requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Sifting &amp; Sum-of-Impulses Explorer</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 560px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px;touch-action:none}
+  .controls{flex:0 0 300px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 9px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:7px 10px;font-size:12.5px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:8px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.8}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Sifting &amp; Sum-of-Impulses Explorer</h1>
+    <p>ECE 302 · <b>Sift:</b> drag the impulse to sample <code>x(t₀)</code>. <b>Comb:</b> rebuild the signal from scaled impulses — finer spacing → exact.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="560" aria-label="Signal, impulse, and reconstruction"></canvas>
+    <div class="hint" id="hint"></div>
+  </div>
+
+  <div class="controls">
+    <div class="card">
+      <h2>Mode</h2>
+      <div class="btns">
+        <button id="mSift" class="sel">Sift (sample)</button>
+        <button id="mComb" class="ghost">Sum of impulses</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Signal x(t)</h2>
+      <div class="btns" id="sig"></div>
+    </div>
+    <div class="card" id="siftCard">
+      <h2>Impulse</h2>
+      <div class="slider"><label>position t₀ <span id="t0v" class="k"></span></label><input id="t0" type="range" min="-1" max="5" step="0.02" value="2"></div>
+      <div class="slider"><label>weight a <span id="wv" class="k"></span></label><input id="w" type="range" min="0.5" max="3" step="0.1" value="1"></div>
+      <div class="hint">Drag on the plot to move t₀.</div>
+    </div>
+    <div class="card" id="combCard" style="display:none">
+      <h2>Comb spacing Δ</h2>
+      <input class="slider" id="dt" type="range" min="0.1" max="1" step="0.05" value="0.5">
+      <label class="hint" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="recon" checked> show reconstruction (Riemann sum)</label>
+    </div>
+    <div class="card">
+      <h2>Readout</h2>
+      <div class="readout" id="val"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const W=cv.width, H=cv.height;
+  const css=(n)=>getComputedStyle(document.body).getPropertyValue(n).trim();
+  const TMIN=-1, TMAX=5, VMIN=-1.2, VMAX=3.4;
+  const P={x0:52,y0:24,x1:W-16,y1:H-40};
+
+  const SIGS={
+    bump:  {f:t=>Math.exp(-((t-2)**2)/0.6), lo:0.2, hi:3.8, name:"bump e^{-(t-2)²/0.6}"},
+    sine:  {f:t=>0.9*Math.sin(1.5*t),        lo:TMIN, hi:TMAX, name:"0.9 sin(1.5t)"},
+    decay: {f:t=>t>=0?Math.exp(-t):0,        lo:0,   hi:5,   name:"e^{-t} u(t)"},
+    tri:   {f:t=>{const a=Math.abs(t-2);return a<1?1-a:0;}, lo:1, hi:3, name:"triangle @2"}
+  };
+  const S={mode:"sift", sig:"bump", t0:2, w:1, dt:0.5, recon:true};
+
+  const mx=t=>P.x0+(t-TMIN)/(TMAX-TMIN)*(P.x1-P.x0);
+  const my=v=>P.y1-(v-VMIN)/(VMAX-VMIN)*(P.y1-P.y0);
+  const inv_mx=px=>TMIN+(px-P.x0)/(P.x1-P.x0)*(TMAX-TMIN);
+
+  function axes(){
+    ctx.strokeStyle=css("--border"); ctx.lineWidth=1; ctx.strokeRect(P.x0,P.y0,P.x1-P.x0,P.y1-P.y0);
+    ctx.fillStyle=css("--muted"); ctx.font="12px sans-serif";
+    for(let t=TMIN;t<=TMAX;t++){ const X=mx(t); ctx.strokeStyle=css("--border"); ctx.globalAlpha=.5;
+      ctx.beginPath();ctx.moveTo(X,P.y0);ctx.lineTo(X,P.y1);ctx.stroke();ctx.globalAlpha=1;
+      ctx.fillText(t,X-3,P.y1+14); }
+    for(let v=-1;v<=3;v++){ const Y=my(v); ctx.fillText(v, P.x0-24, Y+4); }
+    const yz=my(0); ctx.strokeStyle=css("--text"); ctx.lineWidth=1.2;
+    ctx.beginPath();ctx.moveTo(P.x0,yz);ctx.lineTo(P.x1,yz);ctx.stroke();
+    const xz=mx(0); ctx.beginPath();ctx.moveTo(xz,P.y0);ctx.lineTo(xz,P.y1);ctx.stroke();
+    ctx.fillStyle=css("--muted"); ctx.fillText("t", P.x1-12, yz-6);
+  }
+
+  function curve(){
+    const f=SIGS[S.sig].f;
+    ctx.strokeStyle=css("--signal"); ctx.lineWidth=2.6; ctx.beginPath();
+    const N=1200;
+    for(let i=0;i<=N;i++){ const t=TMIN+(TMAX-TMIN)*i/N, X=mx(t), Y=my(f(t)); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y); }
+    ctx.stroke();
+  }
+
+  function arrow(t,h,col,lw){
+    const X=mx(t), y0=my(0), y1=my(h);
+    ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=lw;
+    ctx.beginPath();ctx.moveTo(X,y0);ctx.lineTo(X,y1);ctx.stroke();
+    const dir=h>=0?1:-1;
+    ctx.beginPath();ctx.moveTo(X,y1);ctx.lineTo(X-4,y1+dir*8);ctx.lineTo(X+4,y1+dir*8);ctx.closePath();ctx.fill();
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+    axes();
+    const sig=SIGS[S.sig], f=sig.f;
+
+    if(S.mode==="comb"){
+      // reconstruction rectangles (Riemann) under the curve
+      if(S.recon){
+        ctx.fillStyle=css("--system"); ctx.globalAlpha=.14;
+        for(let k=sig.lo;k<=sig.hi+1e-9;k+=S.dt){
+          const h=f(k); const x=mx(k-S.dt/2), w=mx(k+S.dt/2)-mx(k-S.dt/2);
+          ctx.fillRect(x, my(Math.max(h,0)), w, my(0)-my(Math.max(h,0)));
+        }
+        ctx.globalAlpha=1;
+      }
+      curve();
+      let n=0, kpk=null, hpk=-Infinity;
+      for(let k=sig.lo;k<=sig.hi+1e-9;k+=S.dt){ const h=f(k); arrow(k, h, css("--accent"), 1.6); n++; if(h>hpk){hpk=h;kpk=k;} }
+      // callout on the tallest block/impulse pair
+      if(kpk!==null && S.recon && hpk>0.05){
+        ctx.fillStyle=css("--text"); ctx.font="bold 12px sans-serif"; ctx.textAlign="center";
+        ctx.fillText("block area  =  impulse weight  =  x(kΔ)·Δ", mx(kpk), my(hpk)-12);
+        ctx.textAlign="left";
+      }
+      document.getElementById("val").innerHTML =
+        `<div><span class='k'>Δ =</span> ${S.dt.toFixed(2)} &nbsp; <span class='k'>impulses:</span> ${n}</div>`+
+        `<div><span style='color:var(--accent)'>▲ impulse</span> at kΔ — weight $=$ block area $=$ <code>x(kΔ)·Δ</code></div>`+
+        `<div><span style='color:var(--system)'>▮ Riemann block</span> — width Δ, height x(kΔ)</div>`+
+        `<div class='k'>same area, two views: the block spreads it over Δ, the impulse collapses it to a point.</div>`+
+        `<div class='k'>${S.dt<=0.2?"fine comb ≈ x(t) (blocks fill the area)":"coarser → blockier"}</div>`;
+      document.getElementById("hint").textContent="Each shaded block is one Riemann slice (area x(kΔ)·Δ); its arrow is an impulse carrying that same area as weight. Shrink Δ: blocks fill the area under x and the impulses rebuild x(t) = ∫ x(τ)δ(t−τ) dτ.";
+    } else {
+      curve();
+      const xval=f(S.t0);
+      // scaled impulse
+      arrow(S.t0, S.w, css("--accent"), 2.8);
+      // sampled point
+      ctx.fillStyle=css("--imag");
+      ctx.beginPath();ctx.arc(mx(S.t0),my(xval),6,0,7);ctx.fill();
+      ctx.strokeStyle=css("--muted"); ctx.lineWidth=1; ctx.setLineDash([3,3]);
+      ctx.beginPath();ctx.moveTo(mx(S.t0),my(0));ctx.lineTo(mx(S.t0),my(xval));ctx.stroke();ctx.setLineDash([]);
+      const res=S.w*xval;
+      document.getElementById("val").innerHTML =
+        `<div><span class='k'>t₀ =</span> ${S.t0.toFixed(2)}</div>`+
+        `<div><span class='k'>x(t₀) =</span> ${xval.toFixed(3)}</div>`+
+        `<div><span class='k'>weight a =</span> ${S.w.toFixed(1)}</div>`+
+        `<div><b>∫ x(t)·a δ(t−t₀) dt = a·x(t₀) = ${res.toFixed(3)}</b></div>`;
+      document.getElementById("hint").textContent="The impulse reads off exactly one value of x — its area a scales the result.";
+    }
+  }
+
+  // signal buttons
+  const sigDiv=document.getElementById("sig");
+  Object.keys(SIGS).forEach((k,i)=>{
+    const b=document.createElement("button"); b.textContent=SIGS[k].name;
+    b.className = i===0?"sel":"ghost"; b.dataset.k=k;
+    b.onclick=()=>{ S.sig=k; sigDiv.querySelectorAll("button").forEach(x=>x.className="ghost"); b.className="sel"; draw(); };
+    sigDiv.appendChild(b);
+  });
+
+  // mode toggle
+  const mSift=document.getElementById("mSift"), mComb=document.getElementById("mComb");
+  function setMode(m){
+    S.mode=m;
+    mSift.className=m==="sift"?"sel":"ghost"; mComb.className=m==="comb"?"sel":"ghost";
+    document.getElementById("siftCard").style.display = m==="sift"?"block":"none";
+    document.getElementById("combCard").style.display = m==="comb"?"block":"none";
+    draw();
+  }
+  mSift.onclick=()=>setMode("sift"); mComb.onclick=()=>setMode("comb");
+
+  // sliders
+  const t0=document.getElementById("t0"), w=document.getElementById("w"), dt=document.getElementById("dt");
+  function syncLabels(){
+    document.getElementById("t0v").textContent="= "+S.t0.toFixed(2);
+    document.getElementById("wv").textContent="= "+S.w.toFixed(1);
+  }
+  t0.addEventListener("input",e=>{ S.t0=+e.target.value; syncLabels(); draw(); });
+  w.addEventListener("input",e=>{ S.w=+e.target.value; syncLabels(); draw(); });
+  dt.addEventListener("input",e=>{ S.dt=+e.target.value; draw(); });
+  document.getElementById("recon").addEventListener("change",e=>{ S.recon=e.target.checked; draw(); });
+
+  // drag on plot moves t0 (sift mode)
+  let drag=false;
+  function setT0(px){ let t=inv_mx(px); t=Math.max(TMIN,Math.min(TMAX,t)); S.t0=t; t0.value=t; syncLabels(); draw(); }
+  function evx(e){ const r=cv.getBoundingClientRect(); const cx=(e.touches?e.touches[0].clientX:e.clientX)-r.left; return cx*W/r.width; }
+  cv.addEventListener("pointerdown",e=>{ if(S.mode==="sift"){ drag=true; setT0(evx(e)); } });
+  cv.addEventListener("pointermove",e=>{ if(drag) setT0(evx(e)); });
+  window.addEventListener("pointerup",()=>drag=false);
+
+  document.getElementById("theme").onclick=function(){
+    document.body.classList.toggle("dark");
+    this.textContent=document.body.classList.contains("dark")?"☀ Light":"🌙 Dark"; draw();
+  };
+
+  syncLabels(); draw();
+})();
+</script>
+</body>
+</html>

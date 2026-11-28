@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Filter Lab</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51; --grid:#e9ebf2;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f; --grid:#22262f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg)}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px;max-width:900px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 640px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 330px;display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+  .card h2{margin:0 0 8px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent);font-weight:700}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:6px;font-size:12px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.6}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  .rule{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:var(--code-bg);padding:6px 8px;border-radius:6px;margin-top:4px}
+  table{border-collapse:collapse;font-size:12px;width:100%}
+  td,th{padding:2px 4px;text-align:right;border-bottom:1px solid var(--border)}
+  th{color:var(--muted);font-weight:600}
+  label.chk{font-size:12px;margin-right:10px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Filter Lab</h1>
+    <p>ECE 302 · Lectures 16–17 · Y = H X at work. Build an input from sinusoids, pick a filter, move the component values. Every input sinusoid comes out as the same sinusoid, scaled by |H| and shifted by ∠H: that is the whole picture. Listen to the input and the output.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="860" aria-label="time and frequency plots"></canvas>
+    <div class="hint">Top: input (navy) and output (orange) in time, steady state. Middle: input amplitudes (navy stems), |H| (orange curve), output amplitudes (green stems). Bottom: the phase ∠H in degrees. Only the steady state is shown: the start-up transient of a real circuit is left out.</div>
+  </div>
+  <div class="controls">
+    <div class="card">
+      <h2>1 · Input</h2>
+      <div class="btns" id="inputs"></div>
+      <div class="hint" id="inputDesc"></div>
+    </div>
+    <div class="card">
+      <h2>2 · Filter</h2>
+      <div class="btns" id="filters"></div>
+      <div class="rule" id="Hformula"></div>
+      <div id="params"></div>
+    </div>
+    <div class="card">
+      <h2>3 · View and listen</h2>
+      <label class="chk"><input type="checkbox" id="logf" checked> log frequency axis</label>
+      <label class="chk"><input type="checkbox" id="db"> |H| in dB</label>
+      <div class="btns" style="margin-top:8px">
+        <button id="playIn" class="ghost">▶ input</button>
+        <button id="playOut" class="ghost">▶ output</button>
+        <button id="stop" class="ghost">■ stop</button>
+      </div>
+      <div class="hint">Laptop speakers do not reproduce frequencies below about 150 Hz; use the “audible” input for listening.</div>
+    </div>
+    <div class="card">
+      <h2>Readout</h2>
+      <div class="readout" id="readout"></div>
+    </div>
+  </div>
+</div>
+<script>
+"use strict";
+// ---------- complex helpers ----------
+const C=(re,im=0)=>({re,im});
+const add=(a,b)=>C(a.re+b.re,a.im+b.im), sub=(a,b)=>C(a.re-b.re,a.im-b.im);
+const mul=(a,b)=>C(a.re*b.re-a.im*b.im,a.re*b.im+a.im*b.re);
+const div=(a,b)=>{const d=b.re*b.re+b.im*b.im;return C((a.re*b.re+a.im*b.im)/d,(a.im*b.re-a.re*b.im)/d);};
+const cabs=a=>Math.hypot(a.re,a.im), carg=a=>Math.atan2(a.im,a.re);
+const TWO_PI=2*Math.PI;
+
+// ---------- inputs: every input is a list of sinusoids {f (Hz), A, ph (rad)} ----------
+function rng(seed){let s=seed>>>0;return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296;};}
+const INPUTS={
+  whine:{name:"note + whine (L16)",desc:"x(t) = cos(2π·50 t) + 0.5 cos(2π·5000 t): a 50 Hz note with a 5 kHz whine. Lecture 16's example.",
+    comps:()=>[{f:50,A:1,ph:0},{f:5000,A:0.5,ph:0}],win:0.04},
+  audible:{name:"audible: 440 Hz + 6 kHz",desc:"x(t) = cos(2π·440 t) + 0.4 cos(2π·6000 t): an A note with a whine, for listening on laptop speakers.",
+    comps:()=>[{f:440,A:1,ph:0},{f:6000,A:0.4,ph:0}],win:0.01},
+  hum:{name:"signal + 60 Hz hum (L17)",desc:"x(t) = cos(2π·10 t) + cos(2π·100 t) + 0.8 cos(2π·60 t): two wanted tones with 60 Hz mains hum between them.",
+    comps:()=>[{f:10,A:1,ph:0},{f:100,A:1,ph:0},{f:60,A:0.8,ph:0}],win:0.2},
+  offset:{name:"1 kHz + DC offset",desc:"x(t) = 2 + cos(2π·1000 t): a signal riding on a 2 V offset. Try the high-pass.",
+    comps:()=>[{f:0,A:2,ph:0},{f:1000,A:1,ph:0}],win:0.004},
+  square:{name:"square wave 200 Hz",desc:"A ±1 square wave at 200 Hz, built from its odd harmonics: (4/π)(sin ω₀t + sin 3ω₀t/3 + sin 5ω₀t/5 + …) up to 20 kHz. Watch the corners round off through a low-pass.",
+    comps:()=>{const c=[];for(let k=1;k*200<=20000;k+=2)c.push({f:200*k,A:4/(Math.PI*k),ph:-Math.PI/2});return c;},win:0.01},
+  noisy:{name:"noisy 300 Hz tone",desc:"cos(2π·300 t) plus broadband hiss (300 random sinusoids from 20 Hz to 20 kHz). A low-pass or band-pass cleans it up.",
+    comps:()=>{const r=rng(7),c=[{f:300,A:1,ph:0}];for(let i=0;i<300;i++){const f=20*Math.pow(1000,r());c.push({f:Math.round(f*10)/10,A:0.06,ph:TWO_PI*r()});}return c;},win:0.01}
+};
+
+// ---------- filters ----------
+const fmt=(v,u)=>{const a=Math.abs(v);const P=[[1e6,"M"],[1e3,"k"],[1,""],[1e-3,"m"],[1e-6,"µ"],[1e-9,"n"],[1e-12,"p"]];for(const [m,s] of P){if(a>=m*0.9995)return (v/m).toPrecision(3)+" "+s+u;}return v.toPrecision(3)+" "+u;};
+const logSlider=(id,label,unit,lo,hi,val)=>({id,label,unit,lo,hi,val,log:true});
+const linSlider=(id,label,unit,lo,hi,val)=>({id,label,unit,lo,hi,val,log:false});
+const FILTERS={
+  rclp:{name:"RC low-pass",formula:"H = 1 / (1 + jωRC)   (output across C)",params:[logSlider("R","R","Ω",10,1e6,1000),logSlider("C","C","F",1e-9,1e-4,1e-6)],
+    H:(w,p)=>div(C(1),C(1,w*p.R*p.C)),info:p=>`cutoff ω<sub>c</sub> = 1/RC = ${fmt(1/(p.R*p.C),"rad/s")}, f<sub>c</sub> = ${fmt(1/(TWO_PI*p.R*p.C),"Hz")}; time constant RC = ${fmt(p.R*p.C,"s")}`},
+  rchp:{name:"RC high-pass",formula:"H = jωRC / (1 + jωRC)   (output across R)",params:[logSlider("R","R","Ω",10,1e6,1000),logSlider("C","C","F",1e-9,1e-4,1e-6)],
+    H:(w,p)=>div(C(0,w*p.R*p.C),C(1,w*p.R*p.C)),info:p=>`cutoff f<sub>c</sub> = 1/(2πRC) = ${fmt(1/(TWO_PI*p.R*p.C),"Hz")}; blocks DC (|H(0)| = 0)`},
+  rc2:{name:"two RC low-pass in a row",formula:"H = [1 / (1 + jωRC)]²   (two stages, buffered)",params:[logSlider("R","R","Ω",10,1e6,1000),logSlider("C","C","F",1e-9,1e-4,1e-6)],
+    H:(w,p)=>{const h=div(C(1),C(1,w*p.R*p.C));return mul(h,h);},info:p=>`each stage cuts at f = ${fmt(1/(TWO_PI*p.R*p.C),"Hz")}; together |H| falls twice as fast (−40 dB/decade)`},
+  rlcbp:{name:"RLC band-pass",formula:"H = jωRC / (1 − ω²LC + jωRC)   (series RLC, output across R)",params:[logSlider("R","R","Ω",1,1e4,10),logSlider("L","L","H",1e-5,1,0.1),logSlider("C","C","F",1e-9,1e-3,7e-5)],
+    H:(w,p)=>div(C(0,w*p.R*p.C),C(1-w*w*p.L*p.C,w*p.R*p.C)),info:p=>{const w0=1/Math.sqrt(p.L*p.C);return `resonance ω₀ = 1/√(LC) = ${fmt(w0,"rad/s")} (f₀ = ${fmt(w0/TWO_PI,"Hz")}); bandwidth R/L = ${fmt(p.R/p.L,"rad/s")} (${fmt(p.R/p.L/TWO_PI,"Hz")}); Q = ω₀L/R = ${(w0*p.L/p.R).toPrecision(3)}`;}},
+  notch:{name:"RLC notch",formula:"H = (1 − ω²LC) / (1 − ω²LC + jωRC)   (output across L and C together)",params:[logSlider("R","R","Ω",1,1e4,10),logSlider("L","L","H",1e-5,1,0.1),logSlider("C","C","F",1e-9,1e-3,7.036e-5)],
+    H:(w,p)=>div(C(1-w*w*p.L*p.C),C(1-w*w*p.L*p.C,w*p.R*p.C)),info:p=>{const w0=1/Math.sqrt(p.L*p.C);return `notch at f₀ = 1/(2π√(LC)) = ${fmt(w0/TWO_PI,"Hz")} where |H| = 0; width of the notch R/L = ${fmt(p.R/p.L/TWO_PI,"Hz")}`;}},
+  idlp:{name:"ideal low-pass",formula:"H = 1 for f < f_c, 0 above (zero phase; cannot be built)",params:[logSlider("fc","f_c","Hz",1,2e4,1000)],
+    H:(w,p)=>C(Math.abs(w)/TWO_PI<p.fc?1:0),info:p=>`passes f < ${fmt(p.fc,"Hz")} perfectly, kills the rest perfectly. Its h(t) = sin(ω_c t)/(πt) starts before t = 0.`},
+  idhp:{name:"ideal high-pass",formula:"H = 0 for f < f_c, 1 above",params:[logSlider("fc","f_c","Hz",1,2e4,1000)],
+    H:(w,p)=>C(Math.abs(w)/TWO_PI>p.fc?1:0),info:p=>`kills f < ${fmt(p.fc,"Hz")}`},
+  idbp:{name:"ideal band-pass",formula:"H = 1 for f₁ < f < f₂, 0 elsewhere",params:[logSlider("f1","f₁","Hz",1,2e4,200),logSlider("f2","f₂","Hz",1,2e4,500)],
+    H:(w,p)=>{const f=Math.abs(w)/TWO_PI;return C(f>p.f1&&f<p.f2?1:0);},info:p=>`passes ${fmt(p.f1,"Hz")} to ${fmt(p.f2,"Hz")}`},
+  mavg:{name:"moving average",formula:"y(t) = (1/T)∫ x over the last T s:  H = e^{−jωT/2} sin(ωT/2)/(ωT/2)",params:[logSlider("T","T","s",1e-5,0.1,1e-3)],
+    H:(w,p)=>{const a=w*p.T/2;const m=Math.abs(a)<1e-9?1:Math.sin(a)/a;return C(m*Math.cos(-a),m*Math.sin(-a));},info:p=>`zeros at f = k/T = ${fmt(1/p.T,"Hz")}, ${fmt(2/p.T,"Hz")}, …: averaging over exactly one period kills that tone`}
+};
+
+// ---------- state ----------
+let inputKey="whine", filterKey="rclp";
+const P={}; // current parameter values per filter
+for(const k in FILTERS){P[k]={};for(const s of FILTERS[k].params)P[k][s.id]=s.val;}
+const $=id=>document.getElementById(id);
+
+function buildButtons(){
+  const bi=$("inputs");bi.innerHTML="";
+  for(const k in INPUTS){const b=document.createElement("button");b.className="ghost"+(k===inputKey?" sel":"");b.textContent=INPUTS[k].name;b.onclick=()=>{inputKey=k;buildButtons();draw();};bi.appendChild(b);}
+  const bf=$("filters");bf.innerHTML="";
+  for(const k in FILTERS){const b=document.createElement("button");b.className="ghost"+(k===filterKey?" sel":"");b.textContent=FILTERS[k].name;b.onclick=()=>{filterKey=k;buildButtons();buildParams();draw();};bf.appendChild(b);}
+  $("inputDesc").textContent=INPUTS[inputKey].desc;
+}
+function buildParams(){
+  const F=FILTERS[filterKey], box=$("params");box.innerHTML="";$("Hformula").textContent=F.formula;
+  for(const s of F.params){
+    const d=document.createElement("div");d.className="slider";
+    const lab=document.createElement("div");const inp=document.createElement("input");inp.type="range";inp.min=0;inp.max=1000;
+    const toPos=v=>s.log?1000*Math.log(v/s.lo)/Math.log(s.hi/s.lo):1000*(v-s.lo)/(s.hi-s.lo);
+    const fromPos=q=>s.log?s.lo*Math.pow(s.hi/s.lo,q/1000):s.lo+(s.hi-s.lo)*q/1000;
+    inp.value=toPos(P[filterKey][s.id]);
+    const upd=()=>{lab.innerHTML=`${s.label} = <b>${fmt(P[filterKey][s.id],s.unit)}</b>`;};
+    inp.oninput=()=>{P[filterKey][s.id]=fromPos(+inp.value);upd();draw();};
+    upd();d.appendChild(lab);d.appendChild(inp);box.appendChild(d);
+  }
+}
+function Hof(f){return FILTERS[filterKey].H(TWO_PI*f,P[filterKey]);}
+function outputComps(comps){return comps.map(c=>{const h=Hof(c.f);return {f:c.f,A:c.A*cabs(h),ph:c.ph+carg(h),gain:cabs(h),dph:carg(h)};});}
+function evalSum(comps,t){let s=0;for(const c of comps)s+=c.A*Math.cos(TWO_PI*c.f*t+c.ph);return s;}
+
+// ---------- drawing ----------
+const cv=$("cv"), g=cv.getContext("2d");
+const css=v=>getComputedStyle(document.body).getPropertyValue(v).trim();
+function axes(x0,y0,w,h,title){g.strokeStyle=css("--border");g.lineWidth=1;g.strokeRect(x0,y0,w,h);g.fillStyle=css("--text");g.font="600 13px sans-serif";g.fillText(title,x0+6,y0-8);}
+function draw(){
+  const comps=INPUTS[inputKey].comps(), out=outputComps(comps), win=INPUTS[inputKey].win;
+  g.fillStyle=css("--bg");g.fillRect(0,0,cv.width,cv.height);
+  const L=70,W=cv.width-L-24;
+  // --- time panel
+  const T0=30,TH=230; axes(L,T0,W,TH,"Time (steady state): input x(t) navy, output y(t) orange");
+  const N=1400, xs=[],ys=[];let m=1e-9;
+  for(let i=0;i<=N;i++){const t=win*i/N;const a=evalSum(comps,t),b=evalSum(out,t);xs.push(a);ys.push(b);m=Math.max(m,Math.abs(a),Math.abs(b));}
+  m*=1.1; const ty=v=>T0+TH/2-v/m*TH/2;
+  g.strokeStyle=css("--grid");g.beginPath();g.moveTo(L,ty(0));g.lineTo(L+W,ty(0));g.stroke();
+  const line=(arr,col,lw)=>{g.strokeStyle=col;g.lineWidth=lw;g.beginPath();arr.forEach((v,i)=>{const X=L+W*i/N,Y=ty(v);i?g.lineTo(X,Y):g.moveTo(X,Y);});g.stroke();};
+  line(xs,css("--signal"),1);line(ys,css("--system"),2.2);
+  g.fillStyle=css("--muted");g.font="12px sans-serif";
+  for(let k=0;k<=5;k++){const t=win*k/5;g.fillText(fmt(t,"s"),L+W*k/5-14,T0+TH+16);}
+  g.fillText(m.toPrecision(2),L-44,T0+12);g.fillText((-m).toPrecision(2),L-50,T0+TH-4);
+  // --- frequency panel
+  const F0=330,FH=280, logf=$("logf").checked, db=$("db").checked;
+  axes(L,F0,W,FH,`Frequency: input amplitudes (navy), |H| ${db?"in dB, right scale":"(orange, right scale)"}, output amplitudes (green)`);
+  const fmin=logf?1:0, fmax=20000;
+  const fx=f=>logf?L+W*Math.log10(Math.max(f,fmin)/fmin)/Math.log10(fmax/fmin):L+W*f/fmax;
+  // grid
+  g.strokeStyle=css("--grid");g.fillStyle=css("--muted");g.font="11px sans-serif";
+  const ticks=logf?[1,10,100,1000,10000]:[0,5000,10000,15000,20000];
+  for(const f of ticks){const X=fx(f);g.beginPath();g.moveTo(X,F0);g.lineTo(X,F0+FH);g.stroke();g.fillText(fmt(f,"Hz"),X-14,F0+FH+14);}
+  const Amax=Math.max(...comps.map(c=>Math.abs(c.A)))*1.15;
+  const ay=a=>F0+FH-Math.abs(a)/Amax*(FH-10);
+  // |H| curve
+  const hy=v=>db?F0+FH-(Math.max(v,-80)+80)/90*(FH-10):F0+FH-v/1.1*(FH-10);
+  g.strokeStyle=css("--system");g.lineWidth=2.2;g.beginPath();
+  for(let i=0;i<=900;i++){const f=logf?fmin*Math.pow(fmax/fmin,i/900):fmax*i/900;const a=cabs(Hof(f));const v=db?20*Math.log10(Math.max(a,1e-6)):a;const X=fx(f),Y=hy(v);i?g.lineTo(X,Y):g.moveTo(X,Y);}
+  g.stroke();
+  g.fillStyle=css("--system");g.font="11px sans-serif";
+  if(db){for(const d of [0,-20,-40,-60]){g.fillText(d+" dB",L+W+2-36,hy(d)-2);}}else{for(const d of [0,0.5,1]){g.fillText(d.toString(),L+W-20,hy(d)-2);}}
+  // stems (skip f=0 drawn at left edge on log axis)
+  const stem=(f,a,col,dx)=>{const X=(f===0&&logf)?L+3:fx(f)+dx;g.strokeStyle=col;g.lineWidth=2;g.beginPath();g.moveTo(X,F0+FH);g.lineTo(X,ay(a));g.stroke();g.fillStyle=col;g.beginPath();g.arc(X,ay(a),3,0,TWO_PI);g.fill();};
+  comps.forEach(c=>stem(c.f,c.A,css("--signal"),-2));
+  out.forEach(c=>stem(c.f,c.A,css("--real"),2));
+  g.fillStyle=css("--muted");g.fillText("amplitude (left): max "+Amax.toPrecision(2),L+4,F0+12);
+  // --- phase panel
+  const Q0=670,QH=150; axes(L,Q0,W,QH,"Phase ∠H (degrees)");
+  const py=d=>Q0+QH/2-d/180*QH/2;
+  g.strokeStyle=css("--grid");for(const d of [-90,0,90]){g.beginPath();g.moveTo(L,py(d));g.lineTo(L+W,py(d));g.stroke();g.fillStyle=css("--muted");g.fillText(d+"°",L-34,py(d)+4);}
+  for(const f of ticks){const X=fx(f);g.fillText(fmt(f,"Hz"),X-14,Q0+QH+14);}
+  g.strokeStyle=css("--accent");g.lineWidth=2;g.beginPath();
+  for(let i=0;i<=900;i++){const f=logf?fmin*Math.pow(fmax/fmin,i/900):fmax*i/900;const h=Hof(f);const d=cabs(h)<1e-12?0:carg(h)*180/Math.PI;const X=fx(f),Y=py(d);i?g.lineTo(X,Y):g.moveTo(X,Y);}
+  g.stroke();
+  // --- readout
+  const F=FILTERS[filterKey];
+  let html=`<div>${F.info(P[filterKey])}</div><table><tr><th>f</th><th>A in</th><th>|H|</th><th>∠H</th><th>A out</th></tr>`;
+  const shown=comps.length>12?out.slice(0,6):out;
+  shown.forEach((c,i)=>{html+=`<tr><td>${fmt(c.f,"Hz")}</td><td>${comps[i].A.toPrecision(3)}</td><td>${c.gain.toPrecision(3)}</td><td>${(c.dph*180/Math.PI).toFixed(1)}°</td><td>${c.A.toPrecision(3)}</td></tr>`;});
+  html+="</table>";
+  if(comps.length>12)html+=`<div class="k">(first 6 of ${comps.length} components shown)</div>`;
+  $("readout").innerHTML=html;
+}
+
+// ---------- audio ----------
+let actx=null, src=null;
+function play(which){
+  try{
+    if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();
+    stopAudio();
+    const comps=INPUTS[inputKey].comps(), list=which==="out"?outputComps(comps):comps;
+    const sr=actx.sampleRate, n=Math.floor(sr*2), buf=actx.createBuffer(1,n,sr), d=buf.getChannelData(0);
+    const aud=list.filter(c=>c.f<sr/2);
+    let peak=1e-9;
+    for(let i=0;i<n;i++){let s=0;const t=i/sr;for(const c of aud)s+=c.A*Math.cos(TWO_PI*c.f*t+c.ph);d[i]=s;}
+    // same scale for input and output so loudness can be compared: scale by the INPUT peak
+    let pin=1e-9;for(const c of comps)pin+=Math.abs(c.A);
+    for(let i=0;i<n;i++)d[i]=0.8*d[i]/pin*Math.min(1,Math.min(i,n-i)/(0.02*sr));
+    src=actx.createBufferSource();src.buffer=buf;src.connect(actx.destination);src.start();
+  }catch(e){$("readout").insertAdjacentHTML("beforeend",`<div class="k">Audio not available here: ${e.message}</div>`);}
+}
+function stopAudio(){if(src){try{src.stop();}catch(e){}src=null;}}
+$("playIn").onclick=()=>play("in");$("playOut").onclick=()=>play("out");$("stop").onclick=stopAudio;
+$("logf").onchange=draw;$("db").onchange=draw;
+$("theme").onclick=()=>{document.body.classList.toggle("dark");$("theme").textContent=document.body.classList.contains("dark")?"☀ Light":"🌙 Dark";draw();};
+buildButtons();buildParams();draw();
+</script>
+</body>
+</html>

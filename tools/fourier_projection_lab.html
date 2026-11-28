@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Fourier Projection Lab</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2;
+    --real:#0B6E4F; --imag:#C1121F; --signal:#1D3557; --system:#E76F51; --grid:#e9ebf2; --teal:#2a9d8f;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150;
+    --real:#4cc79a; --imag:#ef6b74; --signal:#8fb3e0; --system:#f0916f; --grid:#22262f; --teal:#5fd3c4;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg)}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px;max-width:900px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 640px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px}
+  .controls{flex:0 0 320px;display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+  .card h2{margin:0 0 8px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  select,input[type=text]{width:100%;padding:6px;border-radius:6px;border:1px solid var(--input-border);background:var(--input-bg);color:var(--text);font-size:13px}
+  input[type=range]{width:100%}
+  .slider{margin-top:8px;font-size:12px}
+  .readout{font-size:13px;line-height:1.65}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  #theme{cursor:pointer;border-radius:8px;padding:6px 9px;font-size:12px;background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .big{font-size:17px;font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Fourier Projection Lab</h1>
+    <p>ECE 302 · Lectures 14–15 · A signal of N samples is a vector. Each Fourier coefficient is one projection: <b>X[k] = ⟨x, e<sub>k</sub>⟩ = Σ x[n] e<sup>−j2πkn/N</sup></b>. Pick a frequency k and watch the terms of that sum walk head to tail — the walk ends at X[k].</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1100" height="760" aria-label="Fourier projection lab"></canvas>
+    <div class="hint" id="hint"></div>
+  </div>
+  <div class="controls">
+    <div class="card">
+      <h2>Signal</h2>
+      <select id="preset">
+        <option value="n2">Board Step 8: x = (3, 1), N = 2</option>
+        <option value="n3">Board Step 10: x = (2, 1, 0), N = 3</option>
+        <option value="leak2">Board Step 8: cos(πn/4) with N = 2 (off the grid)</option>
+        <option value="two8">Board Step 15: cos(2πn/8) + ½cos(4πn/8), N = 8</option>
+        <option value="cos">Cosine at frequency f (fractional = leakage)</option>
+        <option value="basis">A basis vector e_m (orthogonality)</option>
+        <option value="delta">Impulse δ[n]</option>
+        <option value="custom">Custom samples</option>
+      </select>
+      <div class="slider" id="Nbox">N = <b id="Nv">8</b><input id="N" type="range" min="2" max="16" step="1" value="8"></div>
+      <div class="slider" id="fbox">frequency f = <b id="fv">1</b> (cycles per window)<input id="f" type="range" min="0" max="8" step="0.1" value="1"></div>
+      <div class="slider" id="mbox">basis index m = <b id="mv">1</b><input id="m" type="range" min="0" max="15" step="1" value="1"></div>
+      <div class="slider" id="cbox">samples, comma separated:<input id="custom" type="text" value="1, 2, 3, 4"></div>
+    </div>
+    <div class="card">
+      <h2>Project onto e<sub>k</sub></h2>
+      <div class="slider">k = <b id="kv">1</b><input id="k" type="range" min="0" max="7" step="1" value="1"></div>
+      <div class="readout" id="readout"></div>
+      <div class="hint">Click a stem in the spectrum to choose k.</div>
+    </div>
+    <div class="card">
+      <h2>Checks</h2>
+      <div class="readout" id="checks"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  const $ = id => document.getElementById(id);
+  const state = { preset:'n2', N:2, f:1, m:1, k:0, custom:'1, 2, 3, 4', x:[3,1] };
+
+  function css(v){ return getComputedStyle(document.body).getPropertyValue(v).trim() || '#000'; }
+
+  // ---------------------------------------------------------------- math
+  function makeSignal(){
+    const p = state.preset;
+    if(p==='n2'){ state.N=2; return [3,1]; }
+    if(p==='n3'){ state.N=3; return [2,1,0]; }
+    if(p==='leak2'){ state.N=2; return [1, Math.cos(Math.PI/4)]; }
+    if(p==='two8'){ state.N=8; const a=[]; for(let n=0;n<8;n++) a.push(Math.cos(2*Math.PI*n/8)+0.5*Math.cos(4*Math.PI*n/8)); return a; }
+    if(p==='cos'){ const a=[]; for(let n=0;n<state.N;n++) a.push(Math.cos(2*Math.PI*state.f*n/state.N)); return a; }
+    if(p==='basis'){ const m=Math.min(state.m,state.N-1); const a=[]; for(let n=0;n<state.N;n++) a.push({re:Math.cos(2*Math.PI*m*n/state.N), im:Math.sin(2*Math.PI*m*n/state.N)}); return a; }
+    if(p==='delta'){ const a=new Array(state.N).fill(0); a[0]=1; return a; }
+    if(p==='custom'){ const v=state.custom.split(/[,\s]+/).filter(s=>s.length).map(Number).filter(v=>isFinite(v)); state.N=Math.max(2,Math.min(16,v.length)); while(v.length<state.N) v.push(0); return v.slice(0,state.N); }
+    return [3,1];
+  }
+  const C = z => (typeof z==='number') ? {re:z, im:0} : z;
+  function terms(x,k){ // x[n] * e^{-j2pi kn/N}
+    const N=x.length, out=[];
+    for(let n=0;n<N;n++){ const a=-2*Math.PI*k*n/N, c=Math.cos(a), s=Math.sin(a), z=C(x[n]); out.push({re:z.re*c - z.im*s, im:z.re*s + z.im*c}); }
+    return out;
+  }
+  function dft(x){ const N=x.length, X=[]; for(let k=0;k<N;k++){ let re=0,im=0; for(const t of terms(x,k)){ re+=t.re; im+=t.im; } X.push({re,im}); } return X; }
+  const mag = z => Math.hypot(z.re,z.im);
+  const isReal = x => x.every(v => Math.abs(C(v).im) < 1e-12);
+
+  // ---------------------------------------------------------------- drawing helpers
+  function line(x1,y1,x2,y2,col,w,dash){ ctx.strokeStyle=col; ctx.lineWidth=w||1; ctx.setLineDash(dash||[]); ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); ctx.setLineDash([]); }
+  function arrow(x1,y1,x2,y2,col,w){ line(x1,y1,x2,y2,col,w); const a=Math.atan2(y2-y1,x2-x1), L=Math.min(11, 0.45*Math.hypot(x2-x1,y2-y1)); if(L<2) return;
+    ctx.fillStyle=col; ctx.beginPath(); ctx.moveTo(x2,y2); ctx.lineTo(x2-L*Math.cos(a-0.4),y2-L*Math.sin(a-0.4)); ctx.lineTo(x2-L*Math.cos(a+0.4),y2-L*Math.sin(a+0.4)); ctx.closePath(); ctx.fill(); }
+  const FS=1.6;
+  function text(s,x,y,col,size,align){ ctx.fillStyle=col; ctx.font=Math.round(FS*(size||13))+'px sans-serif'; ctx.textAlign=align||'left'; ctx.fillText(s,x,y); }
+  function box(x,y,w,h,title){ ctx.strokeStyle=css('--border'); ctx.lineWidth=1; ctx.strokeRect(x,y,w,h); text(title,x+10,y+24,css('--accent'),12); }
+
+  // panel 1: time samples + the chosen basis vector through them
+  function drawTime(x,k,P){
+    const N=x.length, xr=x.map(v=>C(v).re), xi=x.map(v=>C(v).im);
+    box(P.x,P.y,P.w,P.h,'x[n] (stems), and e_k through time: Re solid, Im dashed');
+    const amp=Math.max(1e-9,...xr.map(Math.abs),...xi.map(Math.abs),1);
+    const x0=P.x+40, x1=P.x+P.w-25, yc=P.y+P.h/2+14, sy=(P.h/2-45)/amp, sx=(x1-x0)/Math.max(1,N);
+    line(x0,yc,x1,yc,css('--muted'),1);
+    const scale = amp; // draw e_k at amplitude 'amp' so it is visible
+    ctx.strokeStyle=css('--accent'); ctx.lineWidth=1.6; ctx.beginPath();
+    for(let i=0;i<=200;i++){ const t=i/200*N, X=x0+t*sx, Y=yc-sy*scale*Math.cos(2*Math.PI*k*t/N); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y);} ctx.stroke();
+    ctx.setLineDash([5,4]); ctx.strokeStyle=css('--teal'); ctx.beginPath();
+    for(let i=0;i<=200;i++){ const t=i/200*N, X=x0+t*sx, Y=yc-sy*scale*Math.sin(2*Math.PI*k*t/N); i?ctx.lineTo(X,Y):ctx.moveTo(X,Y);} ctx.stroke(); ctx.setLineDash([]);
+    line(x0+N*sx,P.y+28,x0+N*sx,P.y+P.h-8,css('--muted'),1,[3,4]);
+    for(let n=0;n<N;n++){ const X=x0+n*sx; line(X,yc,X,yc-sy*xr[n],css('--signal'),3); ctx.fillStyle=css('--signal'); ctx.beginPath(); ctx.arc(X,yc-sy*xr[n],5,0,7); ctx.fill();
+      if(Math.abs(xi[n])>1e-12){ ctx.fillStyle=css('--imag'); ctx.beginPath(); ctx.arc(X+6,yc-sy*xi[n],4,0,7); ctx.fill(); }
+      text(String(n),X+4,yc+20,css('--muted'),11,'center'); }
+    text('e_'+k+'[n] = e^(j2π·'+k+'n/'+N+')',x1,P.y+P.h-10,css('--muted'),11,'right');
+  }
+
+  // panel 2: phasor walk
+  function drawWalk(x,k,P){
+    box(P.x,P.y,P.w,P.h,'Phasor walk: x[n]e^(−j2πkn/N), head to tail');
+    const T=terms(x,k), pts=[{re:0,im:0}]; for(const t of T) pts.push({re:pts[pts.length-1].re+t.re, im:pts[pts.length-1].im+t.im});
+    let mx=1e-9; for(const p of pts) mx=Math.max(mx,Math.abs(p.re),Math.abs(p.im));
+    const cx=P.x+P.w/2, cy=P.y+P.h/2+16, s=(Math.min(P.w,P.h)/2-50)/mx;
+    line(P.x+15,cy,P.x+P.w-15,cy,css('--grid'),1); line(cx,P.y+28,cx,P.y+P.h-10,css('--grid'),1);
+    text('Re',P.x+P.w-30,cy-6,css('--muted'),11); text('Im',cx+6,P.y+38,css('--muted'),11);
+    const N=T.length;
+    for(let n=0;n<N;n++){ const hue=200+140*n/Math.max(1,N-1); arrow(cx+s*pts[n].re, cy-s*pts[n].im, cx+s*pts[n+1].re, cy-s*pts[n+1].im, 'hsl('+hue+',55%,45%)', 2.4); }
+    const end=pts[N]; ctx.fillStyle=css('--system'); ctx.beginPath(); ctx.arc(cx+s*end.re, cy-s*end.im, 7, 0, 7); ctx.fill();
+    ctx.fillStyle=css('--text'); ctx.beginPath(); ctx.arc(cx,cy,4,0,7); ctx.fill();
+    text('X['+k+']',cx+s*end.re+10, cy-s*end.im-8, css('--system'), 14);
+  }
+
+  // panel 3: spectrum
+  function drawSpectrum(X,k,P){
+    box(P.x,P.y,P.w,P.h,'|X[k]| for every k (click a stem)');
+    const N=X.length, m=Math.max(1e-9,...X.map(mag)), x0=P.x+35, x1=P.x+P.w-20, y0=P.y+P.h-32, sy=(P.h-120)/m, sx=(x1-x0)/Math.max(1,N-1);
+    line(x0-10,y0,x1+10,y0,css('--muted'),1);
+    state._stemX=[];
+    for(let i=0;i<N;i++){ const X0=x0+i*sx, h=sy*mag(X[i]), col=i===k?css('--system'):css('--signal');
+      line(X0,y0,X0,y0-h,col,i===k?4:2.5); ctx.fillStyle=col; ctx.beginPath(); ctx.arc(X0,y0-h,i===k?6:4.5,0,7); ctx.fill();
+      text(String(i),X0,y0+22,css('--muted'),11,'center'); if(mag(X[i])>1e-9) text(mag(X[i]).toFixed(2),X0,y0-h-8,css('--muted'),10,'center');
+      state._stemX.push(X0); }
+    state._spec={x0:P.x,y0:P.y,w:P.w,h:P.h};
+  }
+
+  // panel 4: the plane picture for N = 2 (real)
+  function drawPlane(x,P){
+    if(x.length!==2 || !isReal(x)){ box(P.x,P.y,P.w,P.h,'Plane view (N = 2 only)');
+      text('Choose an N = 2 signal', P.x+P.w/2, P.y+P.h/2, css('--muted'), 12, 'center');
+      text('to see the two shadows.', P.x+P.w/2, P.y+P.h/2+26, css('--muted'), 12, 'center'); return; }
+    box(P.x,P.y,P.w,P.h,'N = 2: x on the axes e₀=(1,1), e₁=(1,−1)');
+    const xv=x.map(Number), m=Math.max(1.5,Math.abs(xv[0])+0.5,Math.abs(xv[1])+0.5), cx=P.x+P.w/2, cy=P.y+P.h/2+16, s=(Math.min(P.w,P.h)/2-45)/m;
+    line(P.x+15,cy,P.x+P.w-15,cy,css('--grid'),1); line(cx,P.y+28,cx,P.y+P.h-10,css('--grid'),1);
+    const L=m*1.2; line(cx-s*L*0.7,cy+s*L*0.7,cx+s*L*0.7,cy-s*L*0.7,css('--imag'),1.4); line(cx-s*L*0.7,cy-s*L*0.7,cx+s*L*0.7,cy+s*L*0.7,css('--imag'),1.4);
+    text('e₀',cx+s*L*0.7+4,cy-s*L*0.7,css('--imag'),13); text('e₁',cx+s*L*0.7+4,cy+s*L*0.7+12,css('--imag'),13);
+    const a0=(xv[0]+xv[1])/2, a1=(xv[0]-xv[1])/2, p0=[a0,a0], p1=[a1,-a1];
+    arrow(cx,cy,cx+s*p0[0],cy-s*p0[1],css('--system'),4); arrow(cx,cy,cx+s*p1[0],cy-s*p1[1],css('--real'),4);
+    line(cx+s*xv[0],cy-s*xv[1],cx+s*p0[0],cy-s*p0[1],css('--muted'),1,[4,4]); line(cx+s*xv[0],cy-s*xv[1],cx+s*p1[0],cy-s*p1[1],css('--muted'),1,[4,4]);
+    arrow(cx,cy,cx+s*xv[0],cy-s*xv[1],css('--signal'),3);
+    text('x',cx+s*xv[0]+8,cy-s*xv[1],css('--signal'),15);
+    text(a0.toFixed(3)+'·e₀',cx+s*p0[0]+8,cy-s*p0[1]-6,css('--system'),12); text(a1.toFixed(3)+'·e₁',cx+s*p1[0]+8,cy-s*p1[1]+14,css('--real'),12);
+  }
+
+  function fmt(z){ const r=Math.abs(z.re)<5e-13?0:z.re, i=Math.abs(z.im)<5e-13?0:z.im; return r.toFixed(3)+(i<0?' − j':' + j')+Math.abs(i).toFixed(3); }
+
+  function render(){
+    document.body.classList.toggle('dark', !!state.dark);
+    const x=makeSignal(); state.x=x; const N=x.length; state.N=N;
+    if(state.k>N-1) state.k=N-1;
+    $('Nv').textContent=N; $('N').value=N; $('k').max=N-1; $('k').value=state.k; $('kv').textContent=state.k;
+    $('m').max=N-1; $('mv').textContent=Math.min(state.m,N-1); $('f').max=N/2; $('fv').textContent=state.f;
+    const p=state.preset;
+    $('Nbox').style.display=(p==='cos'||p==='basis'||p==='delta')?'':'none';
+    $('fbox').style.display=p==='cos'?'':'none'; $('mbox').style.display=p==='basis'?'':'none'; $('cbox').style.display=p==='custom'?'':'none';
+    const X=dft(x); state.X=X; const k=state.k;
+    ctx.fillStyle=css('--bg'); ctx.fillRect(0,0,W,H);
+    drawTime(x,k,{x:10,y:10,w:W-20,h:230});
+    drawWalk(x,k,{x:10,y:250,w:(W-30)/2,h:250});
+    drawPlane(x,{x:20+(W-30)/2,y:250,w:(W-30)/2,h:250});
+    drawSpectrum(X,k,{x:10,y:510,w:W-20,h:240});
+    const Xk=X[k], nx=Math.sqrt(x.reduce((s,v)=>s+mag(C(v))**2,0)), align=nx>0?mag(Xk)/(nx*Math.sqrt(N)):0;
+    $('readout').innerHTML='<div class="big">X['+k+'] = '+fmt(Xk)+'</div>'+
+      '<span class="k">|X['+k+']|</span> = '+mag(Xk).toFixed(3)+' &nbsp; <span class="k">∠</span> = '+(mag(Xk)>1e-9?(Math.atan2(Xk.im,Xk.re)*180/Math.PI).toFixed(1)+'°':'—')+'<br>'+
+      '<span class="k">coefficient a<sub>k</sub> = X[k]/N</span> = '+fmt({re:Xk.re/N,im:Xk.im/N})+'<br>'+
+      '<span class="k">alignment |⟨x,e<sub>k</sub>⟩| / (‖x‖‖e<sub>k</sub>‖)</span> = '+align.toFixed(3)+'<br>'+
+      '<span class="k">frequency</span> ω = 2π·'+k+'/'+N+' = '+(2*Math.PI*k/N).toFixed(3)+' rad/sample'+(k>N/2?' &nbsp;(= frequency '+(k-N)+')':'');
+    const Ex=x.reduce((s,v)=>s+mag(C(v))**2,0), EX=X.reduce((s,z)=>s+mag(z)**2,0)/N;
+    let sym='—'; if(isReal(x)){ let e=0; for(let i=1;i<N;i++) e=Math.max(e, Math.hypot(X[i].re-X[N-i].re, X[i].im+X[N-i].im)); sym = e<1e-9 ? 'X[N−k] = X[k]* ✓ (real signal)' : 'fails?'; }
+    $('checks').innerHTML='<span class="k">Parseval:</span> Σ|x[n]|² = '+Ex.toFixed(3)+' &nbsp;=&nbsp; (1/N)Σ|X[k]|² = '+EX.toFixed(3)+'<br><span class="k">Symmetry:</span> '+sym;
+    const hints={n2:'Board Step 8: X = (4, 2). The two shadows (2,2) and (1,−1) add back to x.',
+      n3:'Board Step 10: X[1] = 1.5 − j0.866, |X[1]| = √3, ∠X[1] = −30°.',
+      leak2:'π/4 has no axis when N = 2: the walk for k=0 is long, for k=1 short — 97% / 3% of the energy.',
+      two8:'Board Step 15: X = 4 at k = 1, 7 and 2 at k = 2, 6. Every other walk closes back to 0.',
+      cos:'Whole-number f lands on one pair of stems. Fractional f leaks onto all of them: no walk closes.',
+      basis:'Orthogonality: projecting e_m onto e_k gives N when k = m and 0 otherwise — watch the polygon close.',
+      delta:'An impulse is made of every frequency equally: |X[k]| = 1 for all k.',
+      custom:'Type your own samples (2 to 16 of them).'};
+    $('hint').textContent=hints[p]||'';
+  }
+
+  // ---------------------------------------------------------------- UI
+  $('preset').addEventListener('change',e=>{ state.preset=e.target.value; if(state.preset==='cos'||state.preset==='basis'||state.preset==='delta'){ if(state.N<4) state.N=8; } state.k=Math.min(state.k,1); render(); });
+  $('N').addEventListener('input',e=>{ state.N=+e.target.value; render(); });
+  $('f').addEventListener('input',e=>{ state.f=+e.target.value; render(); });
+  $('m').addEventListener('input',e=>{ state.m=+e.target.value; render(); });
+  $('k').addEventListener('input',e=>{ state.k=+e.target.value; render(); });
+  $('custom').addEventListener('input',e=>{ state.custom=e.target.value; render(); });
+  $('theme').addEventListener('click',()=>{ state.dark=!state.dark; $('theme').textContent=state.dark?'☀️ Light':'🌙 Dark'; render(); });
+  cv.addEventListener('click',e=>{ const r=cv.getBoundingClientRect(), X=(e.clientX-r.left)*W/r.width, Y=(e.clientY-r.top)*H/r.height, sp=state._spec;
+    if(!sp || Y<sp.y0 || Y>sp.y0+sp.h) return; let best=0,bd=1e9; state._stemX.forEach((sx,i)=>{ const d=Math.abs(sx-X); if(d<bd){bd=d;best=i;} }); state.k=best; render(); });
+
+  window.__fpl = { state, dft, terms, render, set(o){ Object.assign(state,o); render(); } };
+  render();
+})();
+</script>
+</body>
+</html>

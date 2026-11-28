@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ECE 302 — Convolution Explorer (flip &amp; slide)</title>
+<style>
+  :root{
+    --bg:#ffffff; --text:#1D3557; --panel:#f5f6fa; --border:#e3e6ee;
+    --accent:#5A189A; --muted:#8D99AE; --input-bg:#ffffff; --input-border:#cfd4e2; --code-bg:#eceef5;
+  }
+  body.dark{
+    --bg:#000000; --text:#e6e9f0; --panel:#15171e; --border:#2a2e38;
+    --accent:#b07be8; --muted:#9aa3b2; --input-bg:#1d2129; --input-border:#3a4150; --code-bg:#1d2129;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);transition:background .2s,color .2s}
+  header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .wrap{display:flex;gap:18px;padding:18px;flex-wrap:wrap;align-items:flex-start}
+  .stage{flex:1 1 560px;min-width:340px}
+  canvas{width:100%;height:auto;background:var(--bg);border:1px solid var(--border);border-radius:10px;touch-action:none;cursor:ew-resize}
+  .controls{flex:0 0 290px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px}
+  .card h2{margin:0 0 9px;font-size:13px;letter-spacing:.02em;color:var(--accent)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  button{cursor:pointer;border:none;border-radius:8px;padding:7px 10px;font-size:12.5px;font-weight:600;color:#fff;background:var(--accent)}
+  button.ghost{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border);font-weight:500}
+  button.sel{outline:2px solid var(--accent)}
+  #theme{background:var(--input-bg);color:var(--text);border:1px solid var(--input-border)}
+  .slider{margin-top:8px}
+  input[type=range]{width:100%}
+  .readout{font-size:13px;line-height:1.7}
+  .k{color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  code{background:var(--code-bg);padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Convolution Explorer — flip, slide, multiply, add</h1>
+    <p>ECE 302 · <code>y(t) = (x∗h)(t) = ∫ x(τ)·h(t−τ) dτ</code> · drag on the plot (or use the slider) to move <b>t</b>.</p>
+  </div>
+  <button id="theme" aria-label="Toggle dark theme">🌙 Dark</button>
+</header>
+
+<div class="wrap">
+  <div class="stage">
+    <canvas id="cv" width="1000" height="820" aria-label="Convolution panels"></canvas>
+    <div class="hint" id="hint"></div>
+  </div>
+
+  <div class="controls">
+    <div class="card">
+      <h2>View</h2>
+      <div class="btns">
+        <button id="vTime" class="sel">Time domain</button>
+        <button id="vFreq" class="ghost">Frequency domain</button>
+      </div>
+      <div class="hint">Frequency view shows the theorem: convolving in time <b>multiplies</b> the spectra, |Y| = |X|·|H|.</div>
+    </div>
+    <div class="card">
+      <h2>Signal x(t)</h2>
+      <div class="btns" id="xbtns"></div>
+    </div>
+    <div class="card">
+      <h2>Impulse response h(t)</h2>
+      <div class="btns" id="hbtns"></div>
+      <div class="btns" style="margin-top:8px"><button class="ghost" id="swap">⇄ Swap x ↔ h</button></div>
+      <div class="hint">Commutativity: swapping flips the <i>other</i> one — the picture changes, y(t) does not.</div>
+    </div>
+    <div class="card">
+      <h2>Build the flip in stages</h2>
+      <div class="btns" id="stagebtns">
+        <button class="ghost" data-s="h">1· h(τ)</button>
+        <button class="ghost" data-s="flip">2· h(−τ)</button>
+        <button class="ghost" data-s="slide">3· h(t−τ)</button>
+        <button class="sel" data-s="full">4· multiply &amp; add</button>
+      </div>
+      <div class="hint">Flip first, then slide by +t: the start of h(t−τ) sits at τ = t and moves right as t grows.</div>
+    </div>
+    <div class="card">
+      <h2>Slide t</h2>
+      <input class="slider" id="tslider" type="range" min="0" max="100" step="1" value="20">
+      <div class="btns" style="margin-top:8px">
+        <button id="play">⏸ Pause</button>
+        <button class="ghost" id="reset">⟲ Reset t</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Readout</h2>
+      <div class="readout" id="readout"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const THEMES={
+    light:{x:"#1D3557",h:"#E76F51",prod:"#5A189A",y:"#0B6E4F",axis:"#33384a",grid:"#e3e6ee",tick:"#8D99AE",bg:"#ffffff",tline:"#b0b6c4"},
+    dark:{x:"#9db4d8",h:"#ff8a66",prod:"#b07be8",y:"#3ddc97",axis:"#c7ccd8",grid:"#2a2e38",tick:"#9aa3b2",bg:"#000000",tline:"#4a5160"}
+  };
+  let C=THEMES.light;
+  const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  const W=cv.width, H=cv.height;
+
+  // ---- signal library (asymmetric ones make the flip visible) ----
+  // each entry carries its support [a,b] so the tool can print integration limits and breakpoints
+  const LIB={
+    rect:   {name:"Rect [0,1]",   f:t=>(t>=0&&t<1)?1:0,                                    sup:[0,1]},
+    wide:   {name:"Wide [0,2]",   f:t=>(t>=0&&t<2)?1:0,                                    sup:[0,2]},
+    wide3:  {name:"Wide [0,3]",   f:t=>(t>=0&&t<3)?1:0,                                    sup:[0,3]},
+    rect13: {name:"Rect [1,3]",   f:t=>(t>=1&&t<3)?1:0,                                    sup:[1,3]},
+    tri:    {name:"Triangle",     f:t=>(t>=0&&t<1)?t:((t>=1&&t<=2)?2-t:0),                  sup:[0,2]},
+    ramp:   {name:"Ramp ⟋[0,1]",  f:t=>(t>=0&&t<1)?t:0,                                    sup:[0,1]},
+    asym:   {name:"Asym triangle",f:t=>(t>=0&&t<0.5)?2*t:((t>=0.5&&t<=2)?1-(t-0.5)/1.5:0),  sup:[0,2]},
+    exp:    {name:"Exp decay",    f:t=>t>=0?Math.exp(-t):0,                                 sup:[0,Infinity]},
+    exp2:   {name:"Exp decay 2",  f:t=>t>=0?Math.exp(-2*t):0,                               sup:[0,Infinity]},
+    sine:   {name:"Sine burst",   f:t=>(t>=0&&t<2)?Math.sin(2*Math.PI*t):0,               sup:[0,2]},
+    narrow: {name:"Narrow pulse", f:t=>(t>=0&&t<0.2)?1:0,                                  sup:[0,0.2]}
+  };
+  const S={ xkey:"wide", hkey:"exp", playing:true, idx:20, pos:20, idxLo:0, idxHi:0, view:"time", stage:"full" };
+  const fmt=v=>Number.isFinite(v)?(Math.round(v*100)/100).toString():(v>0?"∞":"−∞");
+  // integration limits at observation time t: window of h(t−τ) is τ∈[t−d, t−c]; integrate over its intersection with [a,b]
+  function limits(t){
+    const [a,b]=LIB[S.xkey].sup, [c,d]=LIB[S.hkey].sup;
+    const wlo=t-d, whi=t-c, lo=Math.max(a,wlo), hi=Math.min(b,whi);
+    return {a,b,c,d,wlo,whi,lo,hi,empty:lo>=hi};
+  }
+  function breakpoints(){
+    const [a,b]=LIB[S.xkey].sup, [c,d]=LIB[S.hkey].sup;
+    const cand=[{v:a+c,l:`${fmt(a)}+${fmt(c)}`},{v:a+d,l:`${fmt(a)}+${fmt(d)}`},{v:b+c,l:`${fmt(b)}+${fmt(c)}`},{v:b+d,l:`${fmt(b)}+${fmt(d)}`}];
+    const seen=new Map(); cand.filter(o=>Number.isFinite(o.v)).forEach(o=>{ const k=Math.round(o.v*1000); if(!seen.has(k)) seen.set(k,o); else seen.get(k).l+=" = "+o.l; });
+    return [...seen.values()].sort((p,q)=>p.v-q.v);
+  }
+  const SPEED=0.5;   // grid-steps advanced per frame during play
+
+  // ---- time grid ----
+  const XMIN=-3, XMAX=7, DT=0.02;
+  const N=Math.round((XMAX-XMIN)/DT);
+  const tau=[]; for(let i=0;i<=N;i++) tau.push(XMIN+i*DT);
+  // ---- frequency grid ----
+  const FMAX=6*Math.PI, M=201;
+  const om=[]; for(let m=0;m<M;m++) om.push(-FMAX + 2*FMAX*m/(M-1));
+
+  let xArr=[], hArr=[], yArr=[], yMin=0, yMax=1;
+  let Xmag=[], Hmag=[], Ymag=[], Pmag=[], fXmax=1, fHmax=1, fYmax=1;
+
+  function ftMag(arr){                      // |FT| of a real signal sampled on tau
+    const out=new Array(M);
+    for(let m=0;m<M;m++){
+      const w=om[m]; let re=0, im=0;
+      for(let i=0;i<=N;i++){ const g=arr[i]; if(g!==0){ re+=g*Math.cos(w*tau[i]); im-=g*Math.sin(w*tau[i]); } }
+      out[m]=Math.hypot(re,im)*DT;
+    }
+    return out;
+  }
+  function recompute(){
+    const xf=LIB[S.xkey].f, hf=LIB[S.hkey].f;
+    xArr=tau.map(xf); hArr=tau.map(hf);
+    yArr=new Array(N+1);
+    // midpoint rule: sample x and h at cell centres so box edges on the grid are integrated exactly (no ±1-sample bias)
+    for(let k=0;k<=N;k++){ const t=tau[k]; let s=0; for(let i=0;i<N;i++){ const tm=tau[i]+DT/2; const xv=xf(tm); if(xv!==0) s+=xv*hf(t-tm); } yArr[k]=s*DT; }
+    yMin=Math.min(0,...yArr); yMax=Math.max(0.001,...yArr);
+    const pad=0.15*(yMax-yMin); yMin-=pad; yMax+=pad;
+    Xmag=ftMag(xArr); Hmag=ftMag(hArr); Ymag=ftMag(yArr);
+    Pmag=Xmag.map((v,m)=>v*Hmag[m]);
+    fXmax=Math.max(1e-6,...Xmag); fHmax=Math.max(1e-6,...Hmag);
+    fYmax=Math.max(1e-6,...Ymag,...Pmag);
+    // confine the t-sweep to where y(t) is meaningful (keeps the product panel active)
+    const ymax=Math.max(1e-9,...yArr.map(Math.abs)), thr=0.01*ymax;
+    let first=-1, last=-1;
+    for(let k=0;k<=N;k++){ if(Math.abs(yArr[k])>thr){ if(first<0)first=k; last=k; } }
+    const margin=Math.round(0.6/DT);
+    S.idxLo = first<0 ? 0 : Math.max(0, first-margin);
+    S.idxHi = last<0  ? N : Math.min(N, last+margin);
+    S.idx = Math.max(S.idxLo, Math.min(S.idxHi, S.idx)); S.pos = S.idx;
+    slider.min=S.idxLo; slider.max=S.idxHi; slider.value=S.idx;
+  }
+
+  // ---- panels & domain-parameterized drawing ----
+  const PADL=58, PADR=24;
+  const panels={ A:{top:44,bot:246}, B:{top:286,bot:452}, C:{top:498,bot:760} };
+  const PX=(v,dmin,dmax)=>PADL + (v-dmin)/(dmax-dmin)*(W-PADL-PADR);
+  const PXinv=px=>XMIN + (px-PADL)/(W-PADL-PADR)*(XMAX-XMIN);
+  const PY=(p,v)=>p.bot - (v-p.vmin)/(p.vmax-p.vmin)*(p.bot-p.top);
+
+  function frame(p,dmin,dmax,ticks,title){
+    ctx.fillStyle=C.axis; ctx.font="13px sans-serif"; ctx.textAlign="left"; ctx.textBaseline="alphabetic";
+    ctx.fillText(title, PADL, p.top-8);
+    ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.fillStyle=C.tick; ctx.font="11px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="top";
+    ticks.forEach(tk=>{ const x=PX(tk.v,dmin,dmax);
+      ctx.beginPath(); ctx.moveTo(x,p.top); ctx.lineTo(x,p.bot); ctx.stroke();
+      if(tk.label) ctx.fillText(tk.label, x, p.bot+3);
+    });
+    const y0=PY(p,0); ctx.strokeStyle=C.axis; ctx.lineWidth=1.4;
+    ctx.beginPath(); ctx.moveTo(PADL,y0); ctx.lineTo(W-PADR,y0); ctx.stroke();
+  }
+  function plot(p,xs,vals,dmin,dmax,color,width,dash){
+    ctx.strokeStyle=color; ctx.lineWidth=width||2.2; ctx.setLineDash(dash||[]); ctx.beginPath();
+    for(let i=0;i<vals.length;i++){ const x=PX(xs[i],dmin,dmax), y=PY(p,vals[i]); if(i===0)ctx.moveTo(x,y); else ctx.lineTo(x,y); }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  function fill(p,xs,vals,dmin,dmax,color){
+    const y0=PY(p,0); ctx.fillStyle=color; ctx.beginPath(); ctx.moveTo(PX(xs[0],dmin,dmax),y0);
+    for(let i=0;i<vals.length;i++) ctx.lineTo(PX(xs[i],dmin,dmax),PY(p,vals[i]));
+    ctx.lineTo(PX(xs[vals.length-1],dmin,dmax),y0); ctx.closePath(); ctx.fill();
+  }
+  const intTicks=()=>{const a=[];for(let t=Math.ceil(XMIN);t<=XMAX;t++)a.push({v:t,label:String(t)});return a;};
+  const piTicks=()=>{const a=[];for(let m=-6;m<=6;m+=2)a.push({v:m*Math.PI,label:(m===0?"0":m+"π")});return a;};
+
+  function vline(p,v,color,dash,lw){ ctx.strokeStyle=color; ctx.setLineDash(dash||[]); ctx.lineWidth=lw||1.2;
+    ctx.beginPath(); ctx.moveTo(PX(v,XMIN,XMAX),p.top); ctx.lineTo(PX(v,XMIN,XMAX),p.bot); ctx.stroke(); ctx.setLineDash([]); }
+  function label(x,y,txt,color,align){ ctx.fillStyle=color; ctx.font="11px sans-serif"; ctx.textAlign=align||"center"; ctx.textBaseline="top"; ctx.fillText(txt,x,y); }
+
+  function renderTime(){
+    const t=tau[S.idx], hf=LIB[S.hkey].f, st=S.stage;
+    const hflip=tau.map(ti=>hf(t-ti));
+    const prod=tau.map((ti,i)=>xArr[i]*hflip[i]);
+    const A=panels.A,B=panels.B,Cp=panels.C;
+    A.vmin=-1.3;A.vmax=1.3; B.vmin=-1.3;B.vmax=1.3; Cp.vmin=yMin;Cp.vmax=yMax;
+    const L=limits(t), BP=breakpoints();
+
+    // ---------- panel A: the tau axis ----------
+    if(st==="h"){
+      frame(A,XMIN,XMAX,intTicks(),"Stage 1 — rename the axis: x(τ) (faint) and h(τ) as measured");
+      ctx.globalAlpha=0.35; plot(A,tau,xArr,XMIN,XMAX,C.x,2.0); ctx.globalAlpha=1;
+      plot(A,tau,hArr,XMIN,XMAX,C.h,2.6);
+    } else if(st==="flip"){
+      frame(A,XMIN,XMAX,intTicks(),"Stage 2 — flip: h(−τ), the mirror image of h about τ = 0");
+      ctx.globalAlpha=0.35; plot(A,tau,xArr,XMIN,XMAX,C.x,2.0); plot(A,tau,hArr,XMIN,XMAX,C.h,1.4,[4,4]); ctx.globalAlpha=1;
+      plot(A,tau,tau.map(ti=>hf(-ti)),XMIN,XMAX,C.h,2.6);
+      vline(A,0,C.tline,[5,5]); label(PX(0,XMIN,XMAX)+4,A.top+4,"mirror line τ = 0",C.tick,"left");
+    } else if(st==="slide"){
+      frame(A,XMIN,XMAX,intTicks(),`Stage 3 — slide by t: h(t−τ); its start sits at τ = t = ${t.toFixed(2)}  (slides right as t grows)`);
+      ctx.globalAlpha=0.35; plot(A,tau,xArr,XMIN,XMAX,C.x,2.0); plot(A,tau,tau.map(ti=>hf(-ti)),XMIN,XMAX,C.h,1.4,[4,4]); ctx.globalAlpha=1;
+      plot(A,tau,hflip,XMIN,XMAX,C.h,2.6);
+      vline(A,t,C.tline,[5,5]); label(PX(t,XMIN,XMAX)+4,A.top+4,"τ = t",C.tick,"left");
+      // slide arrow from 0 to t
+      const y=PY(A,1.15), x0=PX(0,XMIN,XMAX), x1=PX(t,XMIN,XMAX);
+      ctx.strokeStyle=C.tick; ctx.lineWidth=1.4; ctx.beginPath(); ctx.moveTo(x0,y); ctx.lineTo(x1,y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x1,y); ctx.lineTo(x1-6*Math.sign(t||1),y-4); ctx.lineTo(x1-6*Math.sign(t||1),y+4); ctx.closePath(); ctx.fillStyle=C.tick; ctx.fill();
+      label((x0+x1)/2,y-14,"slide by t",C.tick);
+    } else {
+      frame(A,XMIN,XMAX,intTicks(),"Stage 4 — x(τ) and h(t−τ) together; purple = their product; band = the overlap you integrate over");
+      if(!L.empty){ ctx.globalAlpha=0.10; ctx.fillStyle=C.prod; ctx.fillRect(PX(L.lo,XMIN,XMAX),A.top,PX(L.hi,XMIN,XMAX)-PX(L.lo,XMIN,XMAX),A.bot-A.top); ctx.globalAlpha=1; }
+      ctx.globalAlpha=0.5; fill(A,tau,prod,XMIN,XMAX,C.prod); ctx.globalAlpha=1;
+      plot(A,tau,xArr,XMIN,XMAX,C.x,2.4); plot(A,tau,hflip,XMIN,XMAX,C.h,2.4);
+      vline(A,t,C.tline,[5,5],1.4);
+      if(!L.empty){
+        vline(A,L.lo,C.prod,[2,3]); vline(A,L.hi,C.prod,[2,3]);
+        label(PX(L.lo,XMIN,XMAX),A.top+4,`lower = max(${fmt(L.a)}, t−${fmt(L.d)}) = ${fmt(L.lo)}`,C.prod,"right");
+        label(PX(L.hi,XMIN,XMAX),A.top+18,`upper = min(${fmt(L.b)}, t−${fmt(L.c)}) = ${fmt(L.hi)}`,C.prod,"left");
+      } else { label(PX(t,XMIN,XMAX)+6,A.top+4,"no overlap → y(t) = 0",C.prod,"left"); }
+    }
+
+    // ---------- panel B: product ----------
+    if(st==="full"){
+      frame(B,XMIN,XMAX,intTicks(),`product  x(τ)·h(t−τ)   — shaded area = y(t)` + (L.empty?"":`   =  ∫ from ${fmt(L.lo)} to ${fmt(L.hi)}`));
+      ctx.globalAlpha=0.45; fill(B,tau,prod,XMIN,XMAX,C.prod); ctx.globalAlpha=1; plot(B,tau,prod,XMIN,XMAX,C.prod,2.2);
+    } else {
+      frame(B,XMIN,XMAX,intTicks(),"product  x(τ)·h(t−τ)   — appears at Stage 4");
+    }
+
+    // ---------- panel C: output with breakpoints ----------
+    frame(Cp,XMIN,XMAX,intTicks(),"output  y(t) = (x ∗ h)(t)   — dashed ticks: breakpoints (edge of x + edge of h), where the case changes");
+    BP.forEach((bp,i)=>{ vline(Cp,bp.v,C.tick,[3,4]); label(PX(bp.v,XMIN,XMAX),Cp.top+4+(i%2)*13,bp.l,C.tick); });
+    plot(Cp,tau,yArr,XMIN,XMAX,C.grid,4);
+    if(st==="full"||st==="slide"){
+      plot(Cp,tau.slice(0,S.idx+1),yArr.slice(0,S.idx+1),XMIN,XMAX,C.y,2.6);
+      ctx.fillStyle=C.y; ctx.beginPath(); ctx.arc(PX(t,XMIN,XMAX),PY(Cp,yArr[S.idx]),6,0,2*Math.PI); ctx.fill();
+      vline(Cp,t,C.tline,[5,5]);
+    }
+
+    // ---------- readout ----------
+    let caseTxt="—";
+    if(BP.length){ let k=0; while(k<BP.length&&t>BP[k].v+1e-9) k++;
+      caseTxt = k===0 ? `t < ${fmt(BP[0].v)}` : (k===BP.length ? `t > ${fmt(BP[BP.length-1].v)}` : `${fmt(BP[k-1].v)} ≤ t ≤ ${fmt(BP[k].v)}`); }
+    const win = `τ ∈ [t−${fmt(L.d)}, t−${fmt(L.c)}] = [${fmt(L.wlo)}, ${fmt(L.whi)}]`;
+    document.getElementById("readout").innerHTML =
+      `<span class="k">x =</span> ${LIB[S.xkey].name} <span class="k">on [${fmt(L.a)}, ${fmt(L.b)}]</span><br>`+
+      `<span class="k">h =</span> ${LIB[S.hkey].name} <span class="k">on [${fmt(L.c)}, ${fmt(L.d)}]</span><br>`+
+      `<span class="k">t =</span> ${t.toFixed(2)}<br>`+
+      `<span class="k">window of h(t−τ):</span> ${win}<br>`+
+      `<span class="k">limits:</span> ${L.empty?"empty":`∫ from ${fmt(L.lo)} to ${fmt(L.hi)}`}<br>`+
+      `<span class="k">case:</span> ${caseTxt}<br>`+
+      `<span class="k">y lives on</span> [${fmt(L.a+L.c)}, ${fmt(L.b+L.d)}]<br>`+
+      `<b style="color:${C.y}">y(t) = ${yArr[S.idx].toFixed(3)}</b>`;
+  }
+
+  function renderFreq(){
+    const A=panels.A,B=panels.B,Cp=panels.C;
+    A.vmin=0;A.vmax=fXmax*1.1; B.vmin=0;B.vmax=fHmax*1.1; Cp.vmin=0;Cp.vmax=fYmax*1.1;
+    frame(A,-FMAX,FMAX,piTicks(),"|X(ω)|   — magnitude spectrum of x");
+    plot(A,om,Xmag,-FMAX,FMAX,C.x,2.4);
+    frame(B,-FMAX,FMAX,piTicks(),"|H(ω)|   — magnitude spectrum of h");
+    plot(B,om,Hmag,-FMAX,FMAX,C.h,2.4);
+    frame(Cp,-FMAX,FMAX,piTicks(),"|Y(ω)| (green)  vs  |X(ω)|·|H(ω)| (dashed) — they coincide!");
+    plot(Cp,om,Pmag,-FMAX,FMAX,C.prod,3.4,[7,6]);
+    plot(Cp,om,Ymag,-FMAX,FMAX,C.y,2.2);
+    document.getElementById("readout").innerHTML =
+      `<span class="k">x =</span> ${LIB[S.xkey].name}<br><span class="k">h =</span> ${LIB[S.hkey].name}<br>`+
+      `<b>convolution ⟶ multiplication</b><br><span class="k">|Y(ω)| = |X(ω)|·|H(ω)|</span>`;
+  }
+
+  function render(){
+    ctx.fillStyle=C.bg; ctx.fillRect(0,0,W,H);
+    if(S.view==="time") renderTime(); else renderFreq();
+  }
+
+  // ---- UI ----
+  function makeButtons(id, which){
+    const box=document.getElementById(id);
+    Object.keys(LIB).forEach(k=>{
+      const b=document.createElement("button"); b.className="ghost"; b.textContent=LIB[k].name; b.dataset.k=k;
+      if((which==="x"&&k===S.xkey)||(which==="h"&&k===S.hkey)) b.classList.add("sel");
+      b.addEventListener("click",()=>{ if(which==="x")S.xkey=k; else S.hkey=k;
+        [...box.children].forEach(c=>c.classList.remove("sel")); b.classList.add("sel"); recompute(); });
+      box.appendChild(b);
+    });
+  }
+  makeButtons("xbtns","x"); makeButtons("hbtns","h");
+  function syncSel(){ [...document.getElementById("xbtns").children].forEach(b=>b.classList.toggle("sel",b.dataset.k===S.xkey));
+    [...document.getElementById("hbtns").children].forEach(b=>b.classList.toggle("sel",b.dataset.k===S.hkey)); }
+  document.getElementById("swap").addEventListener("click",()=>{ const k=S.xkey; S.xkey=S.hkey; S.hkey=k; syncSel(); recompute(); });
+  const stageBox=document.getElementById("stagebtns");
+  [...stageBox.children].forEach(b=>b.addEventListener("click",()=>{ S.stage=b.dataset.s;
+    [...stageBox.children].forEach(c=>{ c.classList.toggle("sel",c===b); c.classList.toggle("ghost",c!==b); }); }));
+  window.__conv={S,LIB,limits,breakpoints,recompute,getY:()=>yArr.slice(),tau};
+
+  const slider=document.getElementById("tslider"); slider.min=0; slider.max=N; slider.value=S.idx;
+  slider.addEventListener("input",e=>{ S.idx=+e.target.value; S.pos=S.idx; });
+  const playBtn=document.getElementById("play");
+  playBtn.addEventListener("click",()=>{ S.playing=!S.playing; playBtn.textContent=S.playing?"⏸ Pause":"▶ Play"; });
+  document.getElementById("reset").addEventListener("click",()=>{ S.idx=S.idxLo; S.pos=S.idxLo; });
+
+  const vT=document.getElementById("vTime"), vF=document.getElementById("vFreq");
+  function setView(v){ S.view=v;
+    vT.classList.toggle("sel",v==="time"); vT.classList.toggle("ghost",v!=="time");
+    vF.classList.toggle("sel",v==="freq"); vF.classList.toggle("ghost",v!=="freq");
+    document.getElementById("hint").innerHTML = v==="time"
+      ? 'Top: <b style="color:#1D3557">x(τ)</b> and flipped-shifted <b style="color:#E76F51">h(t−τ)</b>; purple = product; the band and its printed limits are what you integrate over. Middle: the product (area = y(t)). Bottom: <b style="color:#0B6E4F">y(t)</b> filling in, with breakpoints marked. Use “Build the flip in stages” to see the flip and the slide separately; try Exp decay for h so the flip is visible; Wide [0,3] ∗ Rect [0,1] gives the plateau.'
+      : 'The spectrum of the convolution equals the product of the spectra: |Y(ω)| (green) lands exactly on |X(ω)|·|H(ω)| (dashed).';
+  }
+  vT.addEventListener("click",()=>setView("time")); vF.addEventListener("click",()=>setView("freq"));
+
+  const themeBtn=document.getElementById("theme");
+  themeBtn.addEventListener("click",()=>{ const d=document.body.classList.toggle("dark"); C=d?THEMES.dark:THEMES.light; themeBtn.textContent=d?"☀ Light":"🌙 Dark"; });
+
+  let dragging=false;
+  function scrub(ev){ const r=cv.getBoundingClientRect(); const px=(ev.clientX-r.left)*(cv.width/r.width);
+    let idx=Math.round((PXinv(px)-XMIN)/DT); S.idx=Math.max(0,Math.min(N,idx)); S.pos=S.idx; }
+  cv.addEventListener("pointerdown",e=>{ if(S.view!=="time")return; dragging=true; cv.setPointerCapture(e.pointerId); scrub(e); });
+  cv.addEventListener("pointermove",e=>{ if(dragging)scrub(e); });
+  cv.addEventListener("pointerup",()=>{dragging=false;});
+
+  recompute(); setView("time");
+  function loop(){
+    if(S.playing&&S.view==="time"){
+      S.pos += SPEED;
+      if(S.pos > S.idxHi) S.pos = S.idxLo;
+      S.idx = Math.round(S.pos); slider.value=S.idx;
+    }
+    render(); requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>
